@@ -1,13 +1,15 @@
 # BDI-VDSAgents
 
 O projeto usa o MASPY para coordenar três agentes em tarefas supervisionadas com dados tabulares.
-Na raiz do clone, com Python 3.12 no Windows, execute:
+O ambiente é gerenciado pelo [uv](https://docs.astral.sh/uv/). Na raiz do clone, execute:
 
 ```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe main.py
+uv sync
+uv run python -X utf8 main.py
 ```
+
+O `uv sync` usa um Python 3.12 ou mais novo e instala as dependências fixadas em `uv.lock`. Nos
+exemplos abaixo, `python` equivale a `uv run python`.
 
 ### Como usar outro dataset
 
@@ -58,15 +60,15 @@ pré-processamento aprovado à validação e avalia todos os modelos nas mesmas 
 Os dados tabulares ficam no ambiente compartilhado. Os agentes trocam metas,
 decisões e metadados pelas mensagens abaixo.
 
-| Origem → destino | Mensagem | Conteúdo e efeito |
-| --- | --- | --- |
-| Explore → PCS | `auditar_dados_pre_processados` | A tentativa, a estratégia, as dimensões e o resultado das validações (`attempt`, `strategy`, `shape`, `tests_passed`, `report`) seguem para auditoria. |
-| PCS → Explore | `adotar_plano_alternativo` | O motivo da primeira reprovação aciona o Plano B. |
-| PCS → Explore e Model | `pre_processamento_reprovado` | Uma segunda reprovação encerra a execução antes do treino. |
-| PCS → Explore / PCS → Model | `estabilidade_pcs_aprovada` / `autorizacao_para_modelagem` | O Explore pode liberar as features e o Model recebe autorização para treinar. |
-| Explore → Model | `matriz_features_aprovadas` | Identifica as features, o alvo, a tarefa e as dimensões. O Model aguarda essa mensagem e a autorização do PCS. |
-| Model → PCS / PCS → Model | `auditar_predicoes_modelos` / `certificacao_pcs_emitida` | O Model envia as métricas dos candidatos, o tempo e a concordância. O PCS devolve o certificado usado no relatório. |
-| PCS → Model | `replanejar_modelagem` | A reprovação de todos os candidatos pode acionar uma segunda tentativa com menos variáveis. A mensagem inclui os motivos por candidato. |
+| Origem → destino             | Mensagem                                                       | Conteúdo e efeito                                                                                                                                                                                 |
+| ----------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Explore → PCS                | `auditar_dados_pre_processados`                              | A tentativa, a estratégia, as dimensões e o resultado das validações (`attempt`, `strategy`, `shape`, `tests_passed`, `report`) seguem para auditoria.                               |
+| PCS → Explore                | `adotar_plano_alternativo`                                   | O motivo da primeira reprovação aciona o Plano B.                                                                                                                                                |
+| PCS → Explore e Model        | `pre_processamento_reprovado`                                | Uma segunda reprovação encerra a execução antes do treino.                                                                                                                                     |
+| PCS → Explore / PCS → Model | `estabilidade_pcs_aprovada` / `autorizacao_para_modelagem` | O Explore pode liberar as features e o Model recebe autorização para treinar.                                                                                                                    |
+| Explore → Model              | `matriz_features_aprovadas`                                  | Identifica as features, o alvo, a tarefa e as dimensões. O Model aguarda essa mensagem e a autorização do PCS.                                                                                  |
+| Model → PCS / PCS → Model   | `auditar_predicoes_modelos` / `certificacao_pcs_emitida`   | O Model envia as métricas dos candidatos, o tempo e a concordância. O PCS devolve o certificado usado no relatório.                                                                             |
+| PCS → Model                  | `replanejar_modelagem`                                       | A reprovação de todos os candidatos aciona outro plano quando o ModelAgent informa que há um disponível para a causa. A mensagem inclui a causa principal e os motivos e causas por candidato. |
 
 O PCS verifica o relatório de limpeza antes de avaliar as três amostras
 bootstrap. A estabilidade é 1 menos a metade da diferença absoluta média entre
@@ -104,12 +106,25 @@ deve ficar abaixo de 30 segundos. Para classificação, a estabilidade individua
 é a fração média de classes preditas iguais entre pares de ajustes bootstrap
 nas mesmas linhas de validação. O corte padrão é 0,80.
 
-Quando todos falham e há pelo menos duas variáveis, o ModelAgent
-tenta mais um plano. Ele mantém a metade das variáveis pré-processadas, arredondada
-para baixo, com maior estatística F no treino interno. O tipo de tarefa
-determina se a estatística é calculada para classificação ou regressão.
-Essa lista fica fixa nos bootstraps, na validação e no reajuste externo. Os dois
-planos usam os mesmos clientes, amostras bootstrap, algoritmos e limiares.
+O ModelAgent guarda o estado da modelagem em crenças (`autorizacao_pcs`,
+`features_recebidas`, `modelagem_iniciada`, `reprovacao(causa)` e
+`plano_usado(nome)`). A meta `treinar_modelos` tem três planos, e o MASPY executa
+o primeiro cujo contexto é verdadeiro:
+
+| Plano                     | Contexto                                                                | Estratégia                                                                                                  |
+| ------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `todas_as_variaveis`    | autorização e features recebidas, modelagem não iniciada             | Random Forest e modelo linear com todas as variáveis                                                        |
+| `modelos_regularizados` | reprovação por estabilidade, plano ainda não usado                   | Floresta com 100 árvores e folhas de pelo menos 20 linhas; `C=0.1` na logística ou `alpha=10` no Ridge |
+| `selecao_de_variaveis`  | qualquer reprovação, ao menos duas variáveis, plano ainda não usado | Metade das variáveis com maior estatística F no treino interno                                             |
+
+O PCS classifica cada reprovação como `previsibilidade`, `estabilidade` ou
+`computabilidade`. A causa principal da tentativa é computabilidade, se o tempo
+estourou, depois estabilidade, se algum candidato falhou nela, e por fim
+previsibilidade. Cada envio do ModelAgent informa em `planos_disponiveis` se ainda
+há plano aplicável para cada causa. O PCS só pede replanejamento nesse caso, então
+a modelagem tem no máximo três tentativas. A lista de variáveis do plano reduzido
+fica fixa nos bootstraps, na validação e no reajuste externo. Todos os planos usam
+os mesmos clientes, amostras bootstrap e limiares.
 
 Para observar o replanejamento com dados originais e o corte experimental de 0,95, execute
 
@@ -118,7 +133,7 @@ py -3.12 -X utf8 main.py --tamanho-amostra 1000 --metrica roc_auc --limiar-estab
 ```
 
 Com avaliação externa habilitada, o JSON guarda cada tentativa de modelagem, as variáveis,
-as métricas, os motivos de reprovação e a mensagem do PCS. Se os dois planos
+as métricas, os motivos de reprovação e a mensagem do PCS. Se todos os planos
 falharem, o programa grava o histórico, encerra com código 1 e preserva o teste
 externo sem leitura ou geração de predições.
 

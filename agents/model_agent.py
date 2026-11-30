@@ -10,42 +10,82 @@ from tools.modeling import formatar_metricas
 
 
 PLANO_COMPLETO = "todas_as_variaveis"
+PLANO_REGULARIZADO = "modelos_regularizados"
 PLANO_REDUZIDO = "selecao_de_variaveis"
 
 
 class ModelAgent(Agent):
-    """Agente BDI que treina hipóteses concorrentes e consolida predições após validação PCS."""
+    """Agente BDI que treina hipóteses concorrentes e consolida predições após validação PCS.
+
+    O estado da modelagem fica nas crenças. 
+    A meta treinar_modelo tem três
+    planos alternativos, e o MASPY escolhe o primeiro cujo contexto é verdadeiro:
+
+    - plano_completo: primeira tentativa, com todas as variáveis.
+    - plano_regularizado: o PCS reprovou por estabilidade.
+    - plano_reduzido: o PCS reprovou por outro motivo ou o plano regularizado
+      já foi usado; mantém metade das variáveis.
+    """
 
     def __init__(self, name: Optional[str] = "ModelAgent"):
         # As duas mensagens de liberação podem chegar no mesmo ciclo.
         super().__init__(name=name, max_intentions=1)
-        self.autorizacao_recebida: bool = False
-        self.dados_modelagem = None
-        self.modelagem_iniciada = False
-        self.plano = PLANO_COMPLETO
-        self.permite_replanejamento = False
+        # Saídas lidas pelo main.py depois que o sistema para.
         self.certificado_final = None
         self.motivo_reprovacao = None
+
+    # Percepção: cada mensagem vira uma crença e reavalia a meta de treino.
 
     @pl(gain, Goal("autorizacao_para_modelagem", MaspyAny))
     def ao_receber_autorizacao(self, src: str, payload: Any) -> None:
         self.print(f"Autorização para modelagem recebida de {src}.")
-        self.autorizacao_recebida = True
-        self.verificar_e_executar_modelagem()
+        # adiciona crença de autorização e reavalia a meta de treino.
+        self.add(Belief("autorizacao_pcs"))
+        self.add(Goal("treinar_modelos"))
 
     @pl(gain, Belief("matriz_features_aprovadas", MaspyAny))
     def ao_receber_matriz_features(self, src: str, features_info: Any) -> None:
         self.print(f"Matriz de features aprovadas recebida de {src}.")
-        self.dados_modelagem = features_info
-        self.permite_replanejamento = features_info["n_features"] > 1
-        self.verificar_e_executar_modelagem()
+        # adiciona crença de features recebidas e reavalia a meta de treino.
+        self.add(Belief("features_recebidas"))
+        self.add(Goal("treinar_modelos"))
 
-    def verificar_e_executar_modelagem(self) -> None:
-        # Só inicia o treino quando possui autorização para modelagem E matriz de features aprovadas
-        if self.autorizacao_recebida and self.dados_modelagem is not None and not self.modelagem_iniciada:
-            self.modelagem_iniciada = True
-            self.print("Condições BDI satisfeitas (autorização PCS e variáveis aprovadas).")
-            self.executar_modelagem_concorrente()
+    # Planos alternativos para a meta treinar_modelos (a ordem importa).
+
+    @pl(gain, Goal("treinar_modelos"),
+        Belief("autorizacao_pcs") & Belief("features_recebidas") & ~Belief("modelagem_iniciada"))
+    def plano_completo(self, src: str, *contexto: Any) -> None:
+        # verifica se a modelagem foi iniciada.
+        # caso não, adiciona crença de modelagem iniciada e inicia a modelagem com todas as variáveis.
+        if self.has(Belief("modelagem_iniciada")):
+            return
+        self.add(Belief("modelagem_iniciada"))
+        dados = self.get(Belief("matriz_features_aprovadas", MaspyAny), ck_src=False).values
+        if dados["n_features"] > 1:
+            self.add(Belief("reducao_possivel"))
+        self.print("Condições BDI satisfeitas (autorização PCS e variáveis aprovadas).")
+        self.executar_modelagem(PLANO_COMPLETO, self.criar_candidatos)
+
+    @pl(gain, Goal("treinar_modelos"),
+        Belief("reprovacao", "estabilidade") & ~Belief("plano_usado", PLANO_REGULARIZADO))
+    def plano_regularizado(self, src: str, *contexto: Any) -> None:
+        # verifica se o plano regularizado já foi usado. caso não, adiciona crença de plano usado e inicia a modelagem com candidatos regularizados.
+        self.executar_modelagem(PLANO_REGULARIZADO, self.criar_candidatos_regularizados)
+
+    @pl(gain, Goal("treinar_modelos"),
+        Belief("reprovacao", MaspyAny) & Belief("reducao_possivel")
+        & ~Belief("plano_usado", PLANO_REDUZIDO))
+    def plano_reduzido(self, src: str, *contexto: Any) -> None:
+        # verifica se o plano reduzido já foi usado. caso não, adiciona crença de plano usado e inicia a modelagem com candidatos reduzidos.
+        self.executar_modelagem(PLANO_REDUZIDO, self.criar_candidatos, self.selecionar_variaveis)
+
+    @pl(gain, Goal("treinar_modelos"), ~Belief("modelagem_iniciada"))
+    def aguardar_liberacao(self, src: str, *contexto: Any) -> None:
+        # verifica se a modelagem foi iniciada. caso não, aguarda autorização do PCSAgent ou matriz de features aprovadas.
+        faltando = "autorização do PCSAgent" if not self.has(Belief("autorizacao_pcs")) else "matriz de features"
+        self.print(f"Aguardando {faltando} para iniciar a modelagem.")
+
+    # Ferramentas de modelagem.
 
     @staticmethod
     def criar_candidatos(tarefa):
@@ -61,23 +101,56 @@ class ModelAgent(Agent):
         }
 
     @staticmethod
+    def criar_candidatos_regularizados(tarefa):
+        """
+        mudas os hiperparâmetros para reduzir a complexidade do modelo, aumentando a regularização.
+        """
+        if tarefa == "regressao":
+            floresta = RandomForestRegressor
+            linear = Ridge(alpha=10.0)
+        else:
+            floresta = RandomForestClassifier
+            linear = LogisticRegression(C=0.1, max_iter=1000, random_state=42)
+        return {
+            "RandomForest": floresta(n_estimators=100, max_depth=6, min_samples_leaf=20, random_state=42),
+            type(linear).__name__: make_pipeline(StandardScaler(), linear),
+        }
+
+    @staticmethod
     def selecionar_variaveis(tarefa, treino, alvo):
+        # seleciona metade das variáveis com base na pontuação de f_classif ou f_regression, dependendo da tarefa.
         pontuar = f_regression if tarefa == "regressao" else f_classif
         seletor = SelectKBest(pontuar, k=treino.shape[1] // 2).fit(treino, alvo)
         return list(seletor.get_feature_names_out())
 
-    def executar_modelagem_concorrente(self) -> None:
-        dados = self.dados_modelagem
+    def planos_disponiveis(self) -> dict:
+        """Indica, por causa de reprovação, se algum plano ainda tem contexto aplicável."""
+        regularizado = not self.has(Belief("plano_usado", PLANO_REGULARIZADO))
+        reduzido = self.has(Belief("reducao_possivel")) and not self.has(Belief("plano_usado", PLANO_REDUZIDO))
+        return {
+            "estabilidade": regularizado or reduzido,
+            "previsibilidade": reduzido,
+            "computabilidade": reduzido,
+        }
+
+    def executar_modelagem(self, plano: str, criar, selecionar=None) -> None:
+        # verifica se algum plano já foi usado. caso sim, imprime a troca de plano.
+        # adiciona crença de plano usado e inicia a modelagem com os candidatos criados pela função criar, e seleciona variáveis se a função selecionar for fornecida.
+        # imprime o tempo de execução e as métricas de cada modelo treinado, e envia as predições perturbadas para auditoria final do PCSAgent.
+        anterior = self.get(Belief("nenhum_modelo_aprovado", MaspyAny), ck_src=False)
+        if anterior:
+            self.print(f"Troca de plano: {anterior.values['plano']} -> {plano}.")
+        self.add(Belief("plano_usado", plano))
+        dados = self.get(Belief("matriz_features_aprovadas", MaspyAny), ck_src=False).values
         self.print(
-            f"Treino interno | Iniciando treinamento de hipóteses concorrentes. Plano: {self.plano}. "
+            f"Treino interno | Iniciando treinamento de hipóteses concorrentes. Plano: {plano}. "
             f"{dados['n_samples']} linhas de treino e {dados['n_validacao']} de validação."
         )
 
-        seletor = self.selecionar_variaveis if self.plano == PLANO_REDUZIDO else None
         predictions_data = self.treinar_e_avaliar_hipoteses(
-            plano=self.plano, candidatos=self.criar_candidatos(dados["tarefa"]), selecionar=seletor,
+            plano=plano, candidatos=criar(dados["tarefa"]), selecionar=selecionar,
         )
-        predictions_data["pode_replanejar"] = self.permite_replanejamento and self.plano == PLANO_COMPLETO
+        predictions_data["planos_disponiveis"] = self.planos_disponiveis()
         self.print(f"Variáveis da tentativa: {', '.join(predictions_data['variaveis'])}.")
 
         self.print(f"Treino interno | Treinamento finalizado em {predictions_data['elapsed_time_seconds']:.3f}s.")
@@ -93,12 +166,16 @@ class ModelAgent(Agent):
 
     @pl(gain, Goal("replanejar_modelagem", MaspyAny))
     def replanejar_modelagem(self, src: str, auditoria: Any) -> None:
-        if self.plano != PLANO_COMPLETO or not self.permite_replanejamento:
-            return
+        # verifica se o plano regularizado já foi usado. caso não, adiciona crença de plano usado e inicia a modelagem com candidatos regularizados.
+        # ele replaneja quando o PCS reprovou todos os candidatos, e a causa principal é computabilidade, estabilidade ou previsibilidade, nesta ordem de prioridade.
+        causa = auditoria["causa"]
+        self.rm(Belief("reprovacao", MaspyAny))
+        self.rm(Belief("nenhum_modelo_aprovado", MaspyAny))
         self.add(Belief("nenhum_modelo_aprovado", auditoria))
-        self.plano = PLANO_REDUZIDO
-        self.print(f"Troca de plano: {auditoria['plano']} -> {self.plano}.")
-        self.executar_modelagem_concorrente()
+        self.print(f"Nenhum candidato aprovado. Causa principal: {causa}.")
+        # A nova crença reavalia a meta e o MASPY escolhe o plano pelo contexto.
+        self.add(Belief("reprovacao", causa))
+        self.add(Goal("treinar_modelos"))
 
     @pl(gain, Belief("pre_processamento_reprovado", MaspyAny))
     def encerrar_por_reprovacao(self, src: str, motivo: str) -> None:

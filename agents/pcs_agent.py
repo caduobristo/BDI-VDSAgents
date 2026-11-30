@@ -50,6 +50,18 @@ class PCSAgent(Agent):
             self.send("ExploreAgent", tell, Belief("estabilidade_pcs_aprovada", "aprovado"))
             self.send("ModelAgent", achieve, Goal("autorizacao_para_modelagem", "concedida"))
 
+    @staticmethod
+    def causa_principal(auditorias):
+        """
+        a causa principal é computabilidade, estabilidade ou previsibilidade, nesta ordem de prioridade.
+        retorna a primeira causa encontrada na ordem de prioridade, ou previsibilidade se nenhuma das outras for encontrada.
+        """
+        causas = {causa for auditoria in auditorias.values() for causa in auditoria["causas"]}
+        for causa in ("computabilidade", "estabilidade"):
+            if causa in causas:
+                return causa
+        return "previsibilidade"
+
     def escolher_modelo(self, aprovados, criterio):
         return max(aprovados, key=lambda nome: aprovados[nome]["metricas"][criterio], default=None)
 
@@ -63,16 +75,20 @@ class PCSAgent(Agent):
         for nome, dados in modelos.items():
             valor = dados["metricas"][criterio]
             estabilidade = dados["perturbation_stability"]
-            motivos = []
+            motivos, causas = [], []
+            # verificações de aprovação sobre as métricas de predição, estabilidade e computabilidade
             if not valor > limiar_previsibilidade:
                 motivos.append(f"{criterio}={valor:.4f} precisa superar {limiar_previsibilidade:.2f}")
+                causas.append("previsibilidade")
             if not estabilidade >= limiar_estabilidade:
                 motivos.append(f"estabilidade abaixo do limiar {limiar_estabilidade:g}")
+                causas.append("estabilidade")
             if not computability_passed:
                 motivos.append(f"tempo da tentativa atingiu o limite de {self.TEMPO_MAXIMO_MODELO:g} s")
+                causas.append("computabilidade")
             auditorias[nome] = {
                 "metricas": dados["metricas"], "estabilidade": estabilidade,
-                "aprovado": not motivos, "motivos": motivos,
+                "aprovado": not motivos, "motivos": motivos, "causas": causas,
             }
 
         aprovados = {nome: auditoria for nome, auditoria in auditorias.items() if auditoria["aprovado"]}
@@ -122,7 +138,10 @@ class PCSAgent(Agent):
                        f"| estabilidade={resultado['estabilidade']:.4f}" + (f" | {motivo}" if motivo else ""))
 
         sem_modelo = certificate["best_hypothesis"] is None
-        replanejar = sem_modelo and predictions_data["pode_replanejar"]
+        # se não houver modelo aprovado, a causa principal é computabilidade, estabilidade ou previsibilidade, nesta ordem de prioridade
+        causa = self.causa_principal(tentativa["modelos"]) if sem_modelo else None
+        replanejar = sem_modelo and predictions_data["planos_disponiveis"].get(causa, False)
+        tentativa["causa"] = causa
         tentativa["tentativa"] = len(self.historico_modelagem) + 1
         tentativa["crenca"] = "nenhum_modelo_aprovado" if sem_modelo else "modelo_aprovado"
         tentativa["mensagem"] = "replanejar_modelagem" if replanejar else "certificacao_pcs_emitida"

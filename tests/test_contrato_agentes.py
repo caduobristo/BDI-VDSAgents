@@ -11,6 +11,9 @@ import unittest
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from tools.preprocessing import criar_preprocessador
 
@@ -19,7 +22,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 
 
 class ContratoAgentesTest(unittest.TestCase):
-    def executar(self, modulo, alteracao):
+    def executar(self, modulo, alteracao, *opcoes):
         with TemporaryDirectory() as temp:
             projeto = Path(temp)
             for pacote in ("agents", "environment", "tools"):
@@ -31,7 +34,7 @@ class ContratoAgentesTest(unittest.TestCase):
             processo = subprocess.run(
                 [sys.executable, "-X", "utf8", str(projeto / "main.py"), "--avaliacao-externa",
                  "--tamanho-amostra", "1000",
-                 "--saida-externa", str(destino)],
+                 "--saida-externa", str(destino), *opcoes],
                 cwd=RAIZ, capture_output=True, encoding="utf8", timeout=120,
             )
             self.assertEqual(processo.returncode, 0, processo.stdout + processo.stderr)
@@ -102,3 +105,28 @@ PCSAgent.escolher_modelo = escolher_pela_acuracia
         self.assertGreater(tentativa["modelos"]["RandomForest"]["metricas"]["roc_auc"],
                            tentativa["modelos"]["LogisticRegression"]["metricas"]["roc_auc"])
         self.assertEqual(relatorio["modelo"], "LogisticRegression")
+
+    def test_reprovacao_por_previsibilidade_aciona_selecao_de_variaveis(self):
+        log, relatorio, predicoes = self.executar("pcs_agent.py", """
+
+PCSAgent.causa_principal = staticmethod(lambda auditorias: "previsibilidade")
+""", "--limiar-estabilidade-modelo", "0.95")
+        primeira, segunda = relatorio["historico_modelagem"]
+        self.assertEqual(primeira["causa"], "previsibilidade")
+        self.assertIn("Troca de plano: todas_as_variaveis -> selecao_de_variaveis", log)
+        self.assertNotIn("modelos_regularizados", log)
+        self.assertEqual(segunda["plano"], "selecao_de_variaveis")
+        self.assertEqual(len(segunda["variaveis"]), len(primeira["variaveis"]) // 2)
+        self.assertLess(set(segunda["variaveis"]), set(primeira["variaveis"]))
+        self.assertEqual(relatorio["modelo"], "LogisticRegression")
+
+        dados = RAIZ / "data" / "bank_churn"
+        treino = pd.read_csv(dados / "train.csv")
+        teste = pd.read_csv(dados / "test.csv").set_index("id").loc[predicoes.index]
+        entradas = treino.drop(columns=["id", "CustomerId", "Surname", "Exited"])
+        preparo = criar_preprocessador(entradas, robusto=False)
+        variaveis = segunda["variaveis"]
+        modelo = LogisticRegression(max_iter=1000, random_state=42)
+        modelo = make_pipeline(StandardScaler(), modelo).fit(preparo.fit_transform(entradas)[variaveis], treino["Exited"])
+        esperado = modelo.predict_proba(preparo.transform(teste[entradas.columns])[variaveis])[:, 1]
+        np.testing.assert_allclose(predicoes["probabilidade_classe_positiva"], esperado)
