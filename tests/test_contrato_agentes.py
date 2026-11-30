@@ -22,7 +22,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 
 
 class ContratoAgentesTest(unittest.TestCase):
-    def executar(self, modulo, alteracao, *opcoes):
+    def executar(self, modulo, alteracao, *opcoes, codigo=0):
         with TemporaryDirectory() as temp:
             projeto = Path(temp)
             for pacote in ("agents", "environment", "tools"):
@@ -37,7 +37,9 @@ class ContratoAgentesTest(unittest.TestCase):
                  "--saida-externa", str(destino), *opcoes],
                 cwd=RAIZ, capture_output=True, encoding="utf8", timeout=120,
             )
-            self.assertEqual(processo.returncode, 0, processo.stdout + processo.stderr)
+            self.assertEqual(processo.returncode, codigo, processo.stdout + processo.stderr)
+            if codigo:
+                return processo
             pasta, = destino.iterdir()
             relatorio = json.loads((pasta / "relatorio.json").read_text(encoding="utf8"))
             predicoes = pd.read_csv(pasta / "predicoes.csv", nrows=50).set_index("id")
@@ -130,3 +132,17 @@ PCSAgent.causa_principal = staticmethod(lambda auditorias: "previsibilidade")
         modelo = make_pipeline(StandardScaler(), modelo).fit(preparo.fit_transform(entradas)[variaveis], treino["Exited"])
         esperado = modelo.predict_proba(preparo.transform(teste[entradas.columns])[variaveis])[:, 1]
         np.testing.assert_allclose(predicoes["probabilidade_classe_positiva"], esperado)
+
+    def test_falha_no_treino_encerra_todos_os_agentes(self):
+        processo = self.executar("model_agent.py", """
+
+def criar_quebrado(tarefa):
+    raise RuntimeError("erro proposital")
+
+
+ModelAgent.criar_candidatos = staticmethod(criar_quebrado)
+""", codigo=1)
+        self.assertIn("Falha na modelagem: plano todas_as_variaveis: RuntimeError: erro proposital",
+                      processo.stderr)
+        self.assertIn("Modelagem interrompida por ModelAgent", processo.stdout)
+        self.assertNotIn("Status da Certificação PCS:", processo.stdout)

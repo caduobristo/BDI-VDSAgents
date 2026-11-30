@@ -36,6 +36,9 @@ python main.py --dataset data/ames_houses/train.csv --alvo SalePrice --tarefa re
 - O ambiente remove apenas linhas de origem
   inteiramente iguais antes da divisão. Identificadores distintos preservam
   observações que aparentam ser iguais depois do pré-processamento.
+- `--semente` (padrão 42) controla a amostra de `--tamanho-amostra`, a divisão
+  treino/validação, as amostras bootstrap e o `random_state` de todos os modelos,
+  inclusive os acrescentados pela equipe.
 
 Para classificação, o relatório traz acurácia e F1. Com rótulos 0 e 1,
 o F1 é da classe 1. Nos demais casos, é a média simples do F1 entre classes.
@@ -51,7 +54,7 @@ antes de interpretar os resultados como desempenho em dados novos.
 ### Contrato entre os agentes
 
 O ambiente separa os dados em 75% para treino e 25% para validação interna,
-com semente 42 e estratificação pelo alvo em classificação. Ambos os planos de
+com a semente de `--semente` (padrão 42) e estratificação pelo alvo em classificação. Ambos os planos de
 limpeza usam o mesmo treino. Os dados simulados de contingência, o ajuste
 da imputação e da codificação, a auditoria da limpeza e as três amostras
 bootstrap usam apenas essa partição. Na modelagem, o ambiente aplica o
@@ -69,6 +72,7 @@ decisões e metadados pelas mensagens abaixo.
 | Explore → Model              | `matriz_features_aprovadas`                                  | Identifica as features, o alvo, a tarefa e as dimensões. O Model aguarda essa mensagem e a autorização do PCS.                                                                                  |
 | Model → PCS / PCS → Model   | `auditar_predicoes_modelos` / `certificacao_pcs_emitida`   | O Model envia as métricas dos candidatos, o tempo e a concordância. O PCS devolve o certificado usado no relatório.                                                                             |
 | PCS → Model                  | `replanejar_modelagem`                                       | A reprovação de todos os candidatos aciona outro plano quando o ModelAgent informa que há um disponível para a causa. A mensagem inclui a causa principal e os motivos e causas por candidato. |
+| Model → PCS                  | `modelagem_falhou`                                           | Uma exceção no treino encerra os dois agentes. O programa sai com código 1 e informa o plano e o erro.                                                                                           |
 
 O PCS verifica o relatório de limpeza antes de avaliar as três amostras
 bootstrap. A estabilidade é 1 menos a metade da diferença absoluta média entre
@@ -137,6 +141,11 @@ as métricas, os motivos de reprovação e a mensagem do PCS. Se todos os planos
 falharem, o programa grava o histórico, encerra com código 1 e preserva o teste
 externo sem leitura ou geração de predições.
 
+Se o treino lançar uma exceção, o ModelAgent envia `modelagem_falhou` ao PCSAgent,
+os dois agentes encerram e o programa sai com código 1 e a mensagem
+`Falha na modelagem: plano <nome>: <erro>`. Assim o benchmark registra uma falha
+imediata em vez de esperar o timeout.
+
 ### Verificação da integração
 
 O padrão usa os dados originais.
@@ -203,7 +212,7 @@ observado e deixa ANPS, desvio-padrão e CS sem valor.
 
 A pasta `resultados/avaliacao-externa/benchmark-9-*` contém o log e os
 artefatos de cada tentativa. O arquivo `resumo.json` é atualizado ao fim
-de cada execução. As rodadas reutilizam as sementes atuais do pipeline.
-O desvio-padrão descreve a variação observada nessas repetições.
+de cada execução. A tentativa *n* usa `--semente 41+n`; a primeira repete o
+padrão 42. O desvio-padrão descreve a variação entre essas sementes.
 
 [Protocolo experimental do VDSAgents](https://arxiv.org/html/2510.24339v2#S4)

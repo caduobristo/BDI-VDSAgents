@@ -20,6 +20,7 @@ def main(
     saida_externa: Path | None = None, metrica: str | None = None,
     limiar_estabilidade_modelo: float = 0.80,
     teste_externo: Path | None = None, id_coluna: str | None = None, alvo_externo: str | None = None,
+    semente: int = 42,
 ):
     if not 0 <= limiar_estabilidade <= 1:
         raise SystemExit("O limiar de estabilidade deve estar entre 0 e 1.")
@@ -43,7 +44,7 @@ def main(
 
     env = DataScienceEnv(
         "DataScienceEnv", simular_falhas=simular_falhas,
-        alvo=alvo, tarefa=tarefa, ignorar=ignorar,
+        alvo=alvo, tarefa=tarefa, ignorar=ignorar, semente=semente,
     )
     try:
         env.carregar_dataset("main", path=dataset, sample_size=tamanho_amostra, separador=separador, metrica=metrica)
@@ -54,7 +55,7 @@ def main(
     print(" SISTEMA MULTIAGENTE DELIBERATIVO VDS-BDI (Predictability, Computability, Stability)")
     print(f" MASPY | Dataset: {dataset} | Alvo: {alvo} | Tarefa: {tarefa}")
     print(f" Métrica de seleção na validação interna: {NOMES_METRICAS[env.metrica_principal]}")
-    print(f" Estabilidade mínima por modelo: {limiar_estabilidade_modelo:g}")
+    print(f" Estabilidade mínima por modelo: {limiar_estabilidade_modelo:g} | Semente: {semente}")
     print(f" Injeção de falhas no treino: {'ativada' if simular_falhas else 'desativada'}")
     print("=" * 75)
 
@@ -70,7 +71,7 @@ def main(
     explore = ExploreAgent("ExploreAgent")
     pcs = PCSAgent("PCSAgent", limiar_estabilidade=limiar_estabilidade,
                    limiar_estabilidade_modelo=limiar_estabilidade_modelo)
-    model = ModelAgent("ModelAgent")
+    model = ModelAgent("ModelAgent", semente=semente)
 
     # Conecta os agentes BDI ao ambiente de dados
     admin.connect_to([explore, pcs, model], env)
@@ -80,6 +81,8 @@ def main(
 
     if model.motivo_reprovacao is not None:
         raise SystemExit(f"Pré-processamento reprovado: {model.motivo_reprovacao}")
+    if model.erro_modelagem is not None:
+        raise SystemExit(f"Falha na modelagem: {model.erro_modelagem}")
     if model.certificado_final is None:
         raise SystemExit("Pipeline encerrado sem entrega do relatório PCS.")
     if avaliacao_externa:
@@ -126,4 +129,6 @@ if __name__ == "__main__":
     parser.add_argument("--id-coluna", help="Chave usada para alinhar as predições e excluída do treino. Padrão na avaliação externa: id.")
     parser.add_argument("--alvo-externo", help="Nome do rótulo no CSV externo. Padrão: o mesmo de --alvo.")
     parser.add_argument("--saida-externa", type=Path, help="Diretório para os resultados de cada execução.")
+    parser.add_argument("--semente", type=int, default=42,
+                        help="Semente da amostragem, da divisão treino/validação, do bootstrap e dos modelos. Padrão: 42.")
     main(**vars(parser.parse_args()))

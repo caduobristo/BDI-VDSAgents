@@ -64,12 +64,12 @@ def validar_saida(arquivo):
     return nps
 
 
-def executar_tentativa(base, parametros, pasta, timeout):
+def executar_tentativa(base, parametros, pasta, timeout, semente=42):
     pasta.mkdir(parents=True)
     comando = [sys.executable, "-X", "utf8", "-u", "main.py"]
     if parametros:
         comando.extend(("--dataset", f"data/{base}/train.csv", *parametros))
-    comando.extend(("--avaliacao-externa", "--saida-externa", str(pasta)))
+    comando.extend(("--avaliacao-externa", "--saida-externa", str(pasta), "--semente", str(semente)))
     log = pasta / "terminal.log"
     inicio = perf_counter()
     codigo, motivo = None, None
@@ -96,7 +96,7 @@ def executar_tentativa(base, parametros, pasta, timeout):
         linhas = log.read_text(encoding="utf-8", errors="replace").splitlines()
         motivo = next((linha for linha in reversed(linhas) if linha.strip()), f"Código de saída {codigo}.")
     return {
-        "codigo_saida": codigo, "nps": nps, "motivo_falha": motivo,
+        "semente": semente, "codigo_saida": codigo, "nps": nps, "motivo_falha": motivo,
         "tempo_segundos": round(perf_counter() - inicio, 3),
         "comando": comando, "log": str(log), "relatorio": str(arquivo) if arquivo else None,
     }
@@ -114,7 +114,9 @@ def executar_benchmark(destino, max_tentativas, timeout):
     for base, parametros in BASES.items():
         tentativas = []
         for numero in range(1, max_tentativas + 1):
-            tentativa = executar_tentativa(base, parametros, pasta / base / f"{numero:02d}", timeout)
+            # Cada tentativa usa outra semente; a primeira repete o padrão 42.
+            tentativa = executar_tentativa(base, parametros, pasta / base / f"{numero:02d}", timeout,
+                                           semente=41 + numero)
             tentativas.append(tentativa)
             resultado = resumir_base(tentativas)
             resumo["bases"][base] = resultado

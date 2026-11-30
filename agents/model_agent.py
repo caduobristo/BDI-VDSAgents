@@ -27,12 +27,13 @@ class ModelAgent(Agent):
       já foi usado; mantém metade das variáveis.
     """
 
-    def __init__(self, name: Optional[str] = "ModelAgent"):
+    def __init__(self, name: Optional[str] = "ModelAgent", semente: int = 42):
         # As duas mensagens de liberação podem chegar no mesmo ciclo.
-        super().__init__(name=name, max_intentions=1)
+        super().__init__(name=name, beliefs=[Belief("semente", semente)], max_intentions=1)
         # Saídas lidas pelo main.py depois que o sistema para.
         self.certificado_final = None
         self.motivo_reprovacao = None
+        self.erro_modelagem = None
 
     # Percepção: cada mensagem vira uma crença e reavalia a meta de treino.
 
@@ -123,6 +124,14 @@ class ModelAgent(Agent):
         seletor = SelectKBest(pontuar, k=treino.shape[1] // 2).fit(treino, alvo)
         return list(seletor.get_feature_names_out())
 
+    @staticmethod
+    def aplicar_semente(candidatos, semente):
+        """Troca o random_state de cada candidato, inclusive dentro de pipelines."""
+        for modelo in candidatos.values():
+            parametros = [p for p in modelo.get_params() if p == "random_state" or p.endswith("__random_state")]
+            modelo.set_params(**{p: semente for p in parametros})
+        return candidatos
+
     def planos_disponiveis(self) -> dict:
         """Indica, por causa de reprovação, se algum plano ainda tem contexto aplicável."""
         regularizado = not self.has(Belief("plano_usado", PLANO_REGULARIZADO))
@@ -147,9 +156,19 @@ class ModelAgent(Agent):
             f"{dados['n_samples']} linhas de treino e {dados['n_validacao']} de validação."
         )
 
-        predictions_data = self.treinar_e_avaliar_hipoteses(
-            plano=plano, candidatos=criar(dados["tarefa"]), selecionar=selecionar,
-        )
+        semente = self.get(Belief("semente", MaspyAny), ck_src=False).values
+        try:
+            candidatos = self.aplicar_semente(criar(dados["tarefa"]), semente)
+            predictions_data = self.treinar_e_avaliar_hipoteses(
+                plano=plano, candidatos=candidatos, selecionar=selecionar,
+            )
+        except Exception as erro:
+            # Sem este tratamento, o PCSAgent esperaria a auditoria para sempre.
+            self.erro_modelagem = f"plano {plano}: {type(erro).__name__}: {erro}"
+            self.print(f"Falha no treino. {self.erro_modelagem}. Encerrando.")
+            self.send("PCSAgent", tell, Belief("modelagem_falhou", self.erro_modelagem))
+            self.stop_cycle()
+            return
         predictions_data["planos_disponiveis"] = self.planos_disponiveis()
         self.print(f"Variáveis da tentativa: {', '.join(predictions_data['variaveis'])}.")
 

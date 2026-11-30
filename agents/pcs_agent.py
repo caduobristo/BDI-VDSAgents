@@ -50,6 +50,11 @@ class PCSAgent(Agent):
             self.send("ExploreAgent", tell, Belief("estabilidade_pcs_aprovada", "aprovado"))
             self.send("ModelAgent", achieve, Goal("autorizacao_para_modelagem", "concedida"))
 
+    @pl(gain, Belief("modelagem_falhou", MaspyAny))
+    def encerrar_por_falha_na_modelagem(self, src: str, motivo: str) -> None:
+        self.print(f"Modelagem interrompida por {src}: {motivo}")
+        self.stop_cycle()
+
     @staticmethod
     def causa_principal(auditorias):
         """

@@ -17,12 +17,13 @@ class DataScienceEnv(Environment):
     def __init__(
         self, env_name: Optional[str] = "DataScienceEnv", simular_falhas: bool = False, *,
         alvo: str, tarefa: str = "classificacao",
-        ignorar: Optional[List[str]] = None,
+        ignorar: Optional[List[str]] = None, semente: int = 42,
     ):
         if tarefa not in ("classificacao", "regressao"):
             raise ValueError("A tarefa deve ser classificação ou regressão.")
         super().__init__(env_name)
         self.simular_falhas = simular_falhas
+        self.semente = semente
         self.raw_test: Optional[pd.DataFrame] = None
         self.preprocessador = None
         self.colunas_entrada = []
@@ -77,7 +78,7 @@ class DataScienceEnv(Environment):
             if not np.isfinite(df[alvo]).all():
                 raise ValueError(f"A coluna alvo '{alvo}' deve conter números finitos para regressão.")
         if sample_size and len(df) > sample_size:
-            df = df.sample(n=sample_size, random_state=42)
+            df = df.sample(n=sample_size, random_state=self.semente)
 
         if len(df) < 5:
             raise ValueError("São necessárias ao menos cinco linhas para dividir treino e teste.")
@@ -85,7 +86,7 @@ class DataScienceEnv(Environment):
         if classe is not None and (classe.nunique() < 2 or classe.value_counts().min() < 2):
             raise ValueError("Use uma amostra maior com pelo menos duas classes e dois registros por classe.")
         df, test = train_test_split(
-            df, test_size=0.25, stratify=classe, random_state=42
+            df, test_size=0.25, stratify=classe, random_state=self.semente
         )
         if classe is not None and df[alvo].nunique() != classe.nunique():
             raise ValueError("A amostra de treino deve conter todas as classes do alvo.")
@@ -211,7 +212,7 @@ class DataScienceEnv(Environment):
             perturbed_df = self.processed_data.sample(
                 n=n_samples,
                 replace=True,
-                random_state=42 + i * 17,
+                random_state=self.semente + i * 17,
             )
             if self.tarefa == "classificacao":
                 alvo = self.target_column
