@@ -81,8 +81,10 @@ class FluxoAgentesTest(unittest.TestCase):
                                       "--rotulos-externos", str(pasta / "rotulos_inexistentes.csv"))
             self.assertEqual(resultado.returncode, 1, resultado.stdout + resultado.stderr)
             self.assertIn("Modelagem reprovada", resultado.stderr)
-            self.assertEqual(resultado.stdout.count("Troca de plano:"), 1)
-            self.assertEqual(resultado.stdout.count("Iniciando treinamento de hipóteses"), 2)
+            self.assertEqual(resultado.stdout.count("Troca de plano:"), 2)
+            self.assertIn("Troca de plano: todas_as_variaveis -> modelos_regularizados", resultado.stdout)
+            self.assertIn("Troca de plano: modelos_regularizados -> selecao_de_variaveis", resultado.stdout)
+            self.assertEqual(resultado.stdout.count("Iniciando treinamento de hipóteses"), 3)
             self.assertNotIn("Reajuste final", resultado.stdout)
             self.assertNotIn("Lendo rótulos", resultado.stdout)
             ensaio, = pasta.iterdir()
@@ -91,7 +93,8 @@ class FluxoAgentesTest(unittest.TestCase):
             self.assertIsNone(relatorio["modelo"])
             self.assertIsNone(relatorio["metricas_externas"])
             self.assertEqual(relatorio["linhas_reajuste"], 0)
-            self.assertEqual(len(relatorio["historico_modelagem"]), 2)
+            self.assertEqual([t["plano"] for t in relatorio["historico_modelagem"]],
+                             ["todas_as_variaveis", "modelos_regularizados", "selecao_de_variaveis"])
 
     def test_rejeita_roc_auc_incompativel_antes_do_treino(self):
         casos = [

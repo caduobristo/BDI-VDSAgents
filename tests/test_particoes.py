@@ -55,3 +55,17 @@ class ParticoesTest(unittest.TestCase):
                     "ModelAgent", PLANO_COMPLETO, ModelAgent.criar_candidatos(env.tarefa),
                 )
                 self.assertEqual(resultado["test_sample_size"], len(teste))
+
+    def test_semente_muda_particao_e_modelos(self):
+        indices = {}
+        for numero, semente in enumerate((42, 42, 43)):
+            env = DataScienceEnv(f"TesteSemente{numero}", alvo="Exited", ignorar=["id", "CustomerId", "Surname"],
+                                 semente=semente)
+            env.carregar_dataset("ExploreAgent", "data/bank_churn/train.csv", sample_size=1000)
+            indices.setdefault(semente, []).append(env.raw_test.index)
+        self.assertTrue(indices[42][0].equals(indices[42][1]))
+        self.assertFalse(indices[42][0].equals(indices[43][0]))
+
+        candidatos = ModelAgent.aplicar_semente(ModelAgent.criar_candidatos("classificacao"), 7)
+        self.assertEqual(candidatos["RandomForest"].random_state, 7)
+        self.assertEqual(candidatos["LogisticRegression"].get_params()["logisticregression__random_state"], 7)

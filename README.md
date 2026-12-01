@@ -1,13 +1,15 @@
 # BDI-VDSAgents
 
 O projeto usa o MASPY para coordenar três agentes em tarefas supervisionadas com dados tabulares.
-Na raiz do clone, com Python 3.12 no Windows, execute:
+O ambiente é gerenciado pelo [uv](https://docs.astral.sh/uv/). Na raiz do clone, execute:
 
 ```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe main.py
+uv sync
+uv run python -X utf8 main.py
 ```
+
+O `uv sync` usa um Python 3.12 ou mais novo e instala as dependências fixadas em `uv.lock`. Nos
+exemplos abaixo, `python` equivale a `uv run python`.
 
 ### Como usar outro dataset
 
@@ -34,10 +36,13 @@ python main.py --dataset data/ames_houses/train.csv --alvo SalePrice --tarefa re
 - O ambiente remove apenas linhas de origem
   inteiramente iguais antes da divisão. Identificadores distintos preservam
   observações que aparentam ser iguais depois do pré-processamento.
+- `--semente` (padrão 42) controla a amostra de `--tamanho-amostra`, a divisão
+  treino/validação, as amostras bootstrap e o `random_state` de todos os modelos,
+  inclusive os acrescentados pela equipe.
 
 Para classificação, o relatório traz acurácia e F1. Com rótulos 0 e 1,
 o F1 é da classe 1. Nos demais casos, é a média simples do F1 entre classes.
-Para regressão, o ambiente compara Random Forest e Ridge por R², informa MAE
+Para regressão, o ambiente compara Random Forest e Ridge por R², informa RMSE e MAE
 e mede estabilidade pela diferença média entre predições de pares de modelos.
 Essa diferença é normalizada pelo desvio absoluto médio do alvo no treino
 e convertida para a escala de 0 a 1.
@@ -49,7 +54,7 @@ antes de interpretar os resultados como desempenho em dados novos.
 ### Contrato entre os agentes
 
 O ambiente separa os dados em 75% para treino e 25% para validação interna,
-com semente 42 e estratificação pelo alvo em classificação. Ambos os planos de
+com a semente de `--semente` (padrão 42) e estratificação pelo alvo em classificação. Ambos os planos de
 limpeza usam o mesmo treino. Os dados simulados de contingência, o ajuste
 da imputação e da codificação, a auditoria da limpeza e as três amostras
 bootstrap usam apenas essa partição. Na modelagem, o ambiente aplica o
@@ -58,15 +63,16 @@ pré-processamento aprovado à validação e avalia todos os modelos nas mesmas 
 Os dados tabulares ficam no ambiente compartilhado. Os agentes trocam metas,
 decisões e metadados pelas mensagens abaixo.
 
-| Origem → destino | Mensagem | Conteúdo e efeito |
-| --- | --- | --- |
-| Explore → PCS | `auditar_dados_pre_processados` | A tentativa, a estratégia, as dimensões e o resultado das validações (`attempt`, `strategy`, `shape`, `tests_passed`, `report`) seguem para auditoria. |
-| PCS → Explore | `adotar_plano_alternativo` | O motivo da primeira reprovação aciona o Plano B. |
-| PCS → Explore e Model | `pre_processamento_reprovado` | Uma segunda reprovação encerra a execução antes do treino. |
-| PCS → Explore / PCS → Model | `estabilidade_pcs_aprovada` / `autorizacao_para_modelagem` | O Explore pode liberar as features e o Model recebe autorização para treinar. |
-| Explore → Model | `matriz_features_aprovadas` | Identifica as features, o alvo, a tarefa e as dimensões. O Model aguarda essa mensagem e a autorização do PCS. |
-| Model → PCS / PCS → Model | `auditar_predicoes_modelos` / `certificacao_pcs_emitida` | O Model envia as métricas dos candidatos, o tempo e a concordância. O PCS devolve o certificado usado no relatório. |
-| PCS → Model | `replanejar_modelagem` | A reprovação de todos os candidatos pode acionar uma segunda tentativa com menos variáveis. A mensagem inclui os motivos por candidato. |
+| Origem → destino             | Mensagem                                                       | Conteúdo e efeito                                                                                                                                                                                 |
+| ----------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Explore → PCS                | `auditar_dados_pre_processados`                              | A tentativa, a estratégia, as dimensões e o resultado das validações (`attempt`, `strategy`, `shape`, `tests_passed`, `report`) seguem para auditoria.                               |
+| PCS → Explore                | `adotar_plano_alternativo`                                   | O motivo da primeira reprovação aciona o Plano B.                                                                                                                                                |
+| PCS → Explore e Model        | `pre_processamento_reprovado`                                | Uma segunda reprovação encerra a execução antes do treino.                                                                                                                                     |
+| PCS → Explore / PCS → Model | `estabilidade_pcs_aprovada` / `autorizacao_para_modelagem` | O Explore pode liberar as features e o Model recebe autorização para treinar.                                                                                                                    |
+| Explore → Model              | `matriz_features_aprovadas`                                  | Identifica as features, o alvo, a tarefa e as dimensões. O Model aguarda essa mensagem e a autorização do PCS.                                                                                  |
+| Model → PCS / PCS → Model   | `auditar_predicoes_modelos` / `certificacao_pcs_emitida`   | O Model envia as métricas, a estabilidade e o tempo de treino de cada candidato. O PCS devolve a lista de aprovados, e o Model escolhe entre eles por utilidade.                                                                             |
+| PCS → Model                  | `replanejar_modelagem`                                       | A reprovação de todos os candidatos aciona outro plano quando o ModelAgent informa que há um disponível para a causa. A mensagem inclui a causa principal e os motivos e causas por candidato. |
+| Model → PCS                  | `modelagem_falhou`                                           | Uma exceção no treino encerra os dois agentes. O programa sai com código 1 e informa o plano e o erro.                                                                                           |
 
 O PCS verifica o relatório de limpeza antes de avaliar as três amostras
 bootstrap. A estabilidade é 1 menos a metade da diferença absoluta média entre
@@ -87,9 +93,10 @@ as matrizes de correlação. O limiar padrão é 0,75.
   treino e retorna nomes de colunas. O ambiente guarda a configuração da
   tentativa e o avaliador reajusta o vencedor com o preparo e a seleção
   correspondentes, inclusive para candidatos com nomes ou parâmetros novos.
+  A seleção final fica em `utilidade(auditoria, criterio)`, que devolve um valor
+  comparável para cada candidato aprovado, e em `escolher_modelo`.
 - **PCSAgent** em [agents/pcs_agent.py](agents/pcs_agent.py).
-  Defina os cortes e a política em `auditar_predicoes_pcs` e a seleção final
-  em `escolher_modelo`, que recebe os candidatos aprovados. A decisão sobre a
+  Defina os cortes e a política de aprovação em `auditar_predicoes_pcs`. A decisão sobre a
   limpeza fica em `plano_auditar_pre_processamento`. O ambiente fornece
   medidas, e o agente decide sobre aprovação e replanejamento.
 
@@ -98,18 +105,34 @@ isoladas e alteram um único arquivo de agente por cenário.
 
 ### Auditoria por modelo e replanejamento
 
-O PCS verifica a previsibilidade e a estabilidade de cada candidato e escolhe
-o de maior pontuação entre os aprovados. O tempo de modelagem da tentativa
-deve ficar abaixo de 30 segundos. Para classificação, a estabilidade individual
+O PCS verifica a previsibilidade, a estabilidade e a computabilidade de cada
+candidato e devolve a lista de aprovados. O treino de cada modelo deve ficar abaixo
+de 30 segundos (ajuste com `--limite-tempo-modelo`); um candidato lento é reprovado
+sozinho, sem afetar os demais. O ModelAgent escolhe entre os aprovados o de maior
+utilidade: primeiro a métrica principal, em empate a estabilidade e depois o menor
+tempo de treino. Para classificação, a estabilidade individual
 é a fração média de classes preditas iguais entre pares de ajustes bootstrap
 nas mesmas linhas de validação. O corte padrão é 0,80.
 
-Quando todos falham e há pelo menos duas variáveis, o ModelAgent
-tenta mais um plano. Ele mantém a metade das variáveis pré-processadas, arredondada
-para baixo, com maior estatística F no treino interno. O tipo de tarefa
-determina se a estatística é calculada para classificação ou regressão.
-Essa lista fica fixa nos bootstraps, na validação e no reajuste externo. Os dois
-planos usam os mesmos clientes, amostras bootstrap, algoritmos e limiares.
+O ModelAgent guarda o estado da modelagem em crenças (`autorizacao_pcs`,
+`features_recebidas`, `modelagem_iniciada`, `reprovacao(causa)` e
+`plano_usado(nome)`). A meta `treinar_modelos` tem três planos, e o MASPY executa
+o primeiro cujo contexto é verdadeiro:
+
+| Plano                     | Contexto                                                                | Estratégia                                                                                                  |
+| ------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `todas_as_variaveis`    | autorização e features recebidas, modelagem não iniciada             | Random Forest e modelo linear com todas as variáveis                                                        |
+| `modelos_regularizados` | reprovação por estabilidade, plano ainda não usado                   | Floresta com 100 árvores e folhas de pelo menos 20 linhas; `C=0.1` na logística ou `alpha=10` no Ridge |
+| `selecao_de_variaveis`  | qualquer reprovação, ao menos duas variáveis, plano ainda não usado | Metade das variáveis com maior estatística F no treino interno                                             |
+
+O PCS classifica cada reprovação como `previsibilidade`, `estabilidade` ou
+`computabilidade`. A causa principal da tentativa é computabilidade, se o tempo
+estourou, depois estabilidade, se algum candidato falhou nela, e por fim
+previsibilidade. Cada envio do ModelAgent informa em `planos_disponiveis` se ainda
+há plano aplicável para cada causa. O PCS só pede replanejamento nesse caso, então
+a modelagem tem no máximo três tentativas. A lista de variáveis do plano reduzido
+fica fixa nos bootstraps, na validação e no reajuste externo. Todos os planos usam
+os mesmos clientes, amostras bootstrap e limiares.
 
 Para observar o replanejamento com dados originais e o corte experimental de 0,95, execute
 
@@ -118,9 +141,14 @@ py -3.12 -X utf8 main.py --tamanho-amostra 1000 --metrica roc_auc --limiar-estab
 ```
 
 Com avaliação externa habilitada, o JSON guarda cada tentativa de modelagem, as variáveis,
-as métricas, os motivos de reprovação e a mensagem do PCS. Se os dois planos
+as métricas, os motivos de reprovação e a mensagem do PCS. Se todos os planos
 falharem, o programa grava o histórico, encerra com código 1 e preserva o teste
 externo sem leitura ou geração de predições.
+
+Se o treino lançar uma exceção, o ModelAgent envia `modelagem_falhou` ao PCSAgent,
+os dois agentes encerram e o programa sai com código 1 e a mensagem
+`Falha na modelagem: plano <nome>: <erro>`. Assim o benchmark registra uma falha
+imediata em vez de esperar o timeout.
 
 ### Verificação da integração
 
@@ -188,7 +216,7 @@ observado e deixa ANPS, desvio-padrão e CS sem valor.
 
 A pasta `resultados/avaliacao-externa/benchmark-9-*` contém o log e os
 artefatos de cada tentativa. O arquivo `resumo.json` é atualizado ao fim
-de cada execução. As rodadas reutilizam as sementes atuais do pipeline.
-O desvio-padrão descreve a variação observada nessas repetições.
+de cada execução. A tentativa *n* usa `--semente 41+n`; a primeira repete o
+padrão 42. O desvio-padrão descreve a variação entre essas sementes.
 
 [Protocolo experimental do VDSAgents](https://arxiv.org/html/2510.24339v2#S4)

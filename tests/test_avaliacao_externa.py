@@ -78,7 +78,7 @@ class AvaliacaoExternaTest(unittest.TestCase):
             self.assertEqual(selecao["valor"], selecao["acuracia"])
             self.assertEqual(selecao["valor"], max(selecao["pontuacoes_por_modelo"].values()))
 
-    def test_replaneja_uma_vez_e_seleciona_apenas_entre_aprovados(self):
+    def test_reprovacao_por_estabilidade_aciona_modelos_regularizados(self):
         with TemporaryDirectory() as temp:
             destino = Path(temp)
             relatorio, _ = self.executar(destino, "--tamanho-amostra", "1000", "--limiar-estabilidade-modelo", "0.95")
@@ -90,28 +90,28 @@ class AvaliacaoExternaTest(unittest.TestCase):
         self.assertEqual(relatorio["linhas_reajuste"], 107272)
         self.assertEqual(relatorio["replanejamentos"], 1)
         self.assertEqual(primeira["mensagem"], "replanejar_modelagem")
+        self.assertEqual(primeira["causa"], "estabilidade")
         self.assertIsNone(primeira["modelo_selecionado"])
-        self.assertTrue(all(m["motivos"] and not m["aprovado"] for m in primeira["modelos"].values()))
+        self.assertTrue(all("estabilidade" in m["causas"] and not m["aprovado"]
+                            for m in primeira["modelos"].values()))
         self.assertEqual(segunda["mensagem"], "certificacao_pcs_emitida")
-        self.assertEqual(segunda["plano"], "selecao_de_variaveis")
-        self.assertEqual(len(segunda["variaveis"]), len(primeira["variaveis"]) // 2)
-        self.assertLess(set(segunda["variaveis"]), set(primeira["variaveis"]))
+        self.assertEqual(segunda["plano"], "modelos_regularizados")
+        self.assertEqual(segunda["variaveis"], primeira["variaveis"])
         self.assertEqual(primeira["limiar_estabilidade"], segunda["limiar_estabilidade"])
         floresta, logistica = segunda["modelos"]["RandomForest"], segunda["modelos"]["LogisticRegression"]
-        self.assertGreater(floresta["metricas"]["roc_auc"], logistica["metricas"]["roc_auc"])
-        self.assertFalse(floresta["aprovado"])
-        self.assertTrue(logistica["aprovado"])
-        self.assertEqual(relatorio["modelo"], "LogisticRegression")
+        self.assertGreater(floresta["estabilidade"], primeira["modelos"]["RandomForest"]["estabilidade"])
+        self.assertTrue(floresta["aprovado"])
+        self.assertFalse(logistica["aprovado"])
+        self.assertEqual(relatorio["modelo"], "RandomForest")
         self.assertGreater(relatorio["linhas_teste_externo"], 0)
         dados = RAIZ / "data" / "bank_churn"
         treino = pd.read_csv(dados / "train.csv")
         teste = pd.read_csv(dados / "test.csv").set_index("id").loc[predicoes.index]
         entradas = treino.drop(columns=["id", "CustomerId", "Surname", "Exited"])
         preparo = criar_preprocessador(entradas, robusto=False)
-        variaveis = segunda["variaveis"]
-        modelo = ModelAgent.criar_candidatos("classificacao")[relatorio["modelo"]]
-        modelo.fit(preparo.fit_transform(entradas)[variaveis], treino["Exited"])
-        esperado = modelo.predict_proba(preparo.transform(teste[entradas.columns])[variaveis])[:, 1]
+        modelo = ModelAgent.criar_candidatos_regularizados("classificacao")[relatorio["modelo"]]
+        modelo.fit(preparo.fit_transform(entradas), treino["Exited"])
+        esperado = modelo.predict_proba(preparo.transform(teste[entradas.columns]))[:, 1]
         np.testing.assert_allclose(predicoes["probabilidade_classe_positiva"], esperado)
 
     def test_certifica_o_estavel_sem_replanejar_quando_so_um_passa(self):
@@ -150,7 +150,8 @@ class AvaliacaoExternaTest(unittest.TestCase):
         self.assertEqual(relatorio["alvo_externo"], "True")
         self.assertEqual(len(relatorio["classes"]), 7)
         self.assertEqual(relatorio["replanejamentos"], 1)
-        self.assertEqual(relatorio["selecao_interna"]["plano"], "selecao_de_variaveis")
+        self.assertEqual(relatorio["historico_modelagem"][0]["causa"], "estabilidade")
+        self.assertEqual(relatorio["selecao_interna"]["plano"], "modelos_regularizados")
         self.assertNotIn("auc", metricas)
         self.assertAlmostEqual(metricas["nps"], sum(metricas[m] for m in ("acuracia", "precisao", "recall", "f1")) / 4)
 
