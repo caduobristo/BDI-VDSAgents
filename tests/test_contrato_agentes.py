@@ -91,15 +91,18 @@ ModelAgent.criar_candidatos = staticmethod(criar_candidatos_da_equipe)
         probabilidades = modelo.predict_proba(preparo.transform(teste[entradas.columns]))[:, 1]
         np.testing.assert_allclose(predicoes["probabilidade_classe_positiva"], probabilidades)
 
-    def test_pcs_define_corte_e_escolha_sem_alterar_a_modelagem(self):
-        _, relatorio, _ = self.executar("pcs_agent.py", """
+    def test_pcs_define_corte_e_model_define_utilidade(self):
+        _, relatorio, _ = self.executar("model_agent.py", """
 
-def escolher_pela_acuracia(self, aprovados, criterio):
-    return max(aprovados, key=lambda nome: aprovados[nome]["metricas"]["accuracy"], default=None)
+from agents.pcs_agent import PCSAgent
+
+
+def utilidade_por_acuracia(auditoria, criterio):
+    return (auditoria["metricas"]["accuracy"],)
 
 
 PCSAgent.LIMIARES_PREVISIBILIDADE = {**PCSAgent.LIMIARES_PREVISIBILIDADE, "roc_auc": 0.80}
-PCSAgent.escolher_modelo = escolher_pela_acuracia
+ModelAgent.utilidade = staticmethod(utilidade_por_acuracia)
 """)
         tentativa, = relatorio["historico_modelagem"]
         self.assertEqual(tentativa["limiar_previsibilidade"], 0.80)

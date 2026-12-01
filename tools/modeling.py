@@ -5,10 +5,11 @@ from time import perf_counter
 
 import numpy as np
 from sklearn.base import clone
-from sklearn.metrics import accuracy_score, f1_score, mean_absolute_error, r2_score, roc_auc_score
+from sklearn.metrics import (accuracy_score, f1_score, mean_absolute_error, mean_squared_error, r2_score,
+                             roc_auc_score)
 
 
-NOMES_METRICAS = {"accuracy": "Acurácia", "roc_auc": "ROC AUC", "f1_score": "F1", "mae": "MAE", "r2": "R²"}
+NOMES_METRICAS = {"accuracy": "Acurácia", "roc_auc": "ROC AUC", "f1_score": "F1", "rmse": "RMSE", "mae": "MAE", "r2": "R²"}
 METRICAS_SELECAO = {"classificacao": ("accuracy", "roc_auc"), "regressao": ("r2",)}
 
 
@@ -34,12 +35,20 @@ def avaliar_modelos(tarefa, X_treino, y_treino, X_teste, y_teste, perturbacoes, 
     resultados = {}
     predicoes = []
     inicio = perf_counter()
+    # compara modelos candidatos no mesmo conjunto de teste, calculando métricas de predição, estabilidade e tempo de treino
+    
     for nome, candidato in candidatos.items():
+        inicio_modelo = perf_counter()
         modelo = clone(candidato).fit(X_treino, y_treino)
+        tempo_treino = perf_counter() - inicio_modelo
         pred = modelo.predict(X_teste)
         predicoes.append(pred)
         if regressao:
-            metricas = {"mae": mean_absolute_error(y_teste, pred), "r2": r2_score(y_teste, pred)}
+            metricas = {
+                "rmse": float(np.sqrt(mean_squared_error(y_teste, pred))),
+                "mae": mean_absolute_error(y_teste, pred),
+                "r2": r2_score(y_teste, pred),
+            }
         else:
             metricas = {
                 "accuracy": accuracy_score(y_teste, pred),
@@ -57,6 +66,7 @@ def avaliar_modelos(tarefa, X_treino, y_treino, X_teste, y_teste, perturbacoes, 
         resultados[nome] = {
             "metricas": metricas,
             "perturbation_stability": float(np.mean(pares)) if pares else 0.0,
+            "tempo_treino_segundos": tempo_treino,
         }
 
     concordancias = [concordancia(a, b) for a, b in combinations(predicoes, 2)]

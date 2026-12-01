@@ -20,12 +20,14 @@ def main(
     saida_externa: Path | None = None, metrica: str | None = None,
     limiar_estabilidade_modelo: float = 0.80,
     teste_externo: Path | None = None, id_coluna: str | None = None, alvo_externo: str | None = None,
-    semente: int = 42,
+    semente: int = 42, limite_tempo_modelo: float = 30.0,
 ):
     if not 0 <= limiar_estabilidade <= 1:
         raise SystemExit("O limiar de estabilidade deve estar entre 0 e 1.")
     if not 0 <= limiar_estabilidade_modelo <= 1:
         raise SystemExit("O limiar de estabilidade do modelo deve estar entre 0 e 1.")
+    if not limite_tempo_modelo > 0:
+        raise SystemExit("O limite de tempo por modelo deve ser positivo.")
     if dataset is None:
         dataset = "data/bank_churn/train.csv"
         alvo = alvo or "Exited"
@@ -56,6 +58,7 @@ def main(
     print(f" MASPY | Dataset: {dataset} | Alvo: {alvo} | Tarefa: {tarefa}")
     print(f" Métrica de seleção na validação interna: {NOMES_METRICAS[env.metrica_principal]}")
     print(f" Estabilidade mínima por modelo: {limiar_estabilidade_modelo:g} | Semente: {semente}")
+    print(f" Limite de tempo de treino por modelo: {limite_tempo_modelo:g} s")
     print(f" Injeção de falhas no treino: {'ativada' if simular_falhas else 'desativada'}")
     print("=" * 75)
 
@@ -70,7 +73,8 @@ def main(
 
     explore = ExploreAgent("ExploreAgent")
     pcs = PCSAgent("PCSAgent", limiar_estabilidade=limiar_estabilidade,
-                   limiar_estabilidade_modelo=limiar_estabilidade_modelo)
+                   limiar_estabilidade_modelo=limiar_estabilidade_modelo,
+                   limite_tempo_modelo=limite_tempo_modelo)
     model = ModelAgent("ModelAgent", semente=semente)
 
     # Conecta os agentes BDI ao ambiente de dados
@@ -131,4 +135,6 @@ if __name__ == "__main__":
     parser.add_argument("--saida-externa", type=Path, help="Diretório para os resultados de cada execução.")
     parser.add_argument("--semente", type=int, default=42,
                         help="Semente da amostragem, da divisão treino/validação, do bootstrap e dos modelos. Padrão: 42.")
+    parser.add_argument("--limite-tempo-modelo", type=float, default=30.0,
+                        help="Tempo máximo, em segundos, do treino de cada modelo na auditoria de computabilidade. Padrão: 30.")
     main(**vars(parser.parse_args()))

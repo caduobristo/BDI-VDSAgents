@@ -42,7 +42,7 @@ python main.py --dataset data/ames_houses/train.csv --alvo SalePrice --tarefa re
 
 Para classificação, o relatório traz acurácia e F1. Com rótulos 0 e 1,
 o F1 é da classe 1. Nos demais casos, é a média simples do F1 entre classes.
-Para regressão, o ambiente compara Random Forest e Ridge por R², informa MAE
+Para regressão, o ambiente compara Random Forest e Ridge por R², informa RMSE e MAE
 e mede estabilidade pela diferença média entre predições de pares de modelos.
 Essa diferença é normalizada pelo desvio absoluto médio do alvo no treino
 e convertida para a escala de 0 a 1.
@@ -70,7 +70,7 @@ decisões e metadados pelas mensagens abaixo.
 | PCS → Explore e Model        | `pre_processamento_reprovado`                                | Uma segunda reprovação encerra a execução antes do treino.                                                                                                                                     |
 | PCS → Explore / PCS → Model | `estabilidade_pcs_aprovada` / `autorizacao_para_modelagem` | O Explore pode liberar as features e o Model recebe autorização para treinar.                                                                                                                    |
 | Explore → Model              | `matriz_features_aprovadas`                                  | Identifica as features, o alvo, a tarefa e as dimensões. O Model aguarda essa mensagem e a autorização do PCS.                                                                                  |
-| Model → PCS / PCS → Model   | `auditar_predicoes_modelos` / `certificacao_pcs_emitida`   | O Model envia as métricas dos candidatos, o tempo e a concordância. O PCS devolve o certificado usado no relatório.                                                                             |
+| Model → PCS / PCS → Model   | `auditar_predicoes_modelos` / `certificacao_pcs_emitida`   | O Model envia as métricas, a estabilidade e o tempo de treino de cada candidato. O PCS devolve a lista de aprovados, e o Model escolhe entre eles por utilidade.                                                                             |
 | PCS → Model                  | `replanejar_modelagem`                                       | A reprovação de todos os candidatos aciona outro plano quando o ModelAgent informa que há um disponível para a causa. A mensagem inclui a causa principal e os motivos e causas por candidato. |
 | Model → PCS                  | `modelagem_falhou`                                           | Uma exceção no treino encerra os dois agentes. O programa sai com código 1 e informa o plano e o erro.                                                                                           |
 
@@ -93,9 +93,10 @@ as matrizes de correlação. O limiar padrão é 0,75.
   treino e retorna nomes de colunas. O ambiente guarda a configuração da
   tentativa e o avaliador reajusta o vencedor com o preparo e a seleção
   correspondentes, inclusive para candidatos com nomes ou parâmetros novos.
+  A seleção final fica em `utilidade(auditoria, criterio)`, que devolve um valor
+  comparável para cada candidato aprovado, e em `escolher_modelo`.
 - **PCSAgent** em [agents/pcs_agent.py](agents/pcs_agent.py).
-  Defina os cortes e a política em `auditar_predicoes_pcs` e a seleção final
-  em `escolher_modelo`, que recebe os candidatos aprovados. A decisão sobre a
+  Defina os cortes e a política de aprovação em `auditar_predicoes_pcs`. A decisão sobre a
   limpeza fica em `plano_auditar_pre_processamento`. O ambiente fornece
   medidas, e o agente decide sobre aprovação e replanejamento.
 
@@ -104,9 +105,12 @@ isoladas e alteram um único arquivo de agente por cenário.
 
 ### Auditoria por modelo e replanejamento
 
-O PCS verifica a previsibilidade e a estabilidade de cada candidato e escolhe
-o de maior pontuação entre os aprovados. O tempo de modelagem da tentativa
-deve ficar abaixo de 30 segundos. Para classificação, a estabilidade individual
+O PCS verifica a previsibilidade, a estabilidade e a computabilidade de cada
+candidato e devolve a lista de aprovados. O treino de cada modelo deve ficar abaixo
+de 30 segundos (ajuste com `--limite-tempo-modelo`); um candidato lento é reprovado
+sozinho, sem afetar os demais. O ModelAgent escolhe entre os aprovados o de maior
+utilidade: primeiro a métrica principal, em empate a estabilidade e depois o menor
+tempo de treino. Para classificação, a estabilidade individual
 é a fração média de classes preditas iguais entre pares de ajustes bootstrap
 nas mesmas linhas de validação. O corte padrão é 0,80.
 

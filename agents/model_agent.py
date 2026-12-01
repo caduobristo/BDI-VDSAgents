@@ -175,7 +175,8 @@ class ModelAgent(Agent):
         self.print(f"Treino interno | Treinamento finalizado em {predictions_data['elapsed_time_seconds']:.3f}s.")
         for nome, resultado in predictions_data["models"].items():
             metricas = formatar_metricas(resultado["metricas"])
-            self.print(f"{nome}: {metricas}, estabilidade={resultado['perturbation_stability']:.4f}")
+            self.print(f"{nome}: {metricas}, estabilidade={resultado['perturbation_stability']:.4f}, "
+                       f"treino={resultado['tempo_treino_segundos']:.3f}s")
         concordancia = predictions_data["inter_model_agreement"]
         if concordancia is not None:
             self.print(f"Concordância entre hipóteses: {concordancia:.4f}")
@@ -201,19 +202,56 @@ class ModelAgent(Agent):
         self.motivo_reprovacao = motivo
         self.stop_cycle()
 
+    # Decisão baseada em utilidade.
+    # o PCS aprova, o ModelAgent escolhe.
+
+    @staticmethod
+    def utilidade(auditoria, criterio):
+        """retorna a utilidade de um modelo aprovado"""
+        return (auditoria["metricas"][criterio], auditoria["estabilidade"], -auditoria["tempo_treino_segundos"])
+
+    def escolher_modelo(self, aprovados, criterio):
+        # escolhe o modelo aprovado de maior utilidade, ou None se não houver aprovados.
+        return max(aprovados, key=lambda nome: self.utilidade(aprovados[nome], criterio), default=None)
+
+    def aplicar_escolha(self, certificate):
+        """Escolhe o aprovado de maior utilidade e completa o certificado com ele."""
+        tentativa = certificate["auditoria"]
+        criterio = certificate["primary_metric"]
+        aprovados = {nome: tentativa["modelos"][nome] for nome in certificate["aprovados"]}
+        melhor = self.escolher_modelo(aprovados, criterio)
+        escolhido = aprovados.get(melhor)
+        tentativa["modelo_selecionado"] = melhor
+        certificate["historico_modelagem"][-1]["modelo_selecionado"] = melhor
+        certificate["best_hypothesis"] = melhor
+        certificate["utilidade"] = {nome: list(self.utilidade(dados, criterio)) for nome, dados in aprovados.items()}
+        certificate["predictability"] = {**(escolhido["metricas"] if escolhido else {}), "verified": melhor is not None}
+        certificate["stability"]["selected_perturbation_stability"] = escolhido["estabilidade"] if escolhido else None
+        certificate["stability"]["verified"] = melhor is not None
+        certificate["computability"]["selected_training_time_seconds"] = (
+            round(escolhido["tempo_treino_segundos"], 3) if escolhido else None
+        )
+        certificate["computability"]["verified"] = melhor is not None
+        return certificate
+
     @pl(gain, Belief("certificacao_pcs_emitida", MaspyAny))
     def entregar_relatorio_final(self, src: str, certificate: Any) -> None:
         self.print("Relatório analítico consolidado")
         self.print(f"Status da Certificação PCS: {certificate['status']}")
-        self.certificado_final = certificate
+        self.certificado_final = self.aplicar_escolha(certificate)
         if certificate["best_hypothesis"] is None:
             self.print("Planos esgotados. Encerrando sem modelo aprovado.")
             self.stop_cycle()
             return
+        if len(certificate["aprovados"]) > 1:
+            self.print(f"Escolha por utilidade entre {', '.join(certificate['aprovados'])} "
+                       f"(métrica principal, estabilidade, menor tempo).")
         self.print(f"Melhor Hipótese Selecionada: {certificate['best_hypothesis']}")
         metricas = {chave: valor for chave, valor in certificate["predictability"].items() if chave != "verified"}
         self.print(f"P - Previsibilidade: {formatar_metricas(metricas)}")
-        self.print(f"C - Computabilidade (tempo da tentativa): {certificate['computability']['execution_time_seconds']}s")
+        computabilidade = certificate["computability"]
+        self.print(f"C - Computabilidade: treino do modelo {computabilidade['selected_training_time_seconds']}s "
+                   f"(tentativa completa {computabilidade['execution_time_seconds']}s)")
         self.print(f"S - Estabilidade do modelo selecionado: {certificate['stability']['selected_perturbation_stability']:.4f}")
         self.print("Ciclo deliberativo concluído. Entregando resultados.")
         self.stop_cycle()
