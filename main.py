@@ -1,5 +1,6 @@
 """Ponto de entrada principal para execução do sistema deliberativo VDS-BDI em MASPY."""
 import argparse
+import json
 from pathlib import Path
 
 from maspy import Admin
@@ -21,6 +22,7 @@ def main(
     limiar_estabilidade_modelo: float = 0.80,
     teste_externo: Path | None = None, id_coluna: str | None = None, alvo_externo: str | None = None,
     semente: int = 42, limite_tempo_modelo: float = 30.0,
+    metadados: Path | None = None,
 ):
     if not 0 <= limiar_estabilidade <= 1:
         raise SystemExit("O limiar de estabilidade deve estar entre 0 e 1.")
@@ -49,7 +51,11 @@ def main(
         alvo=alvo, tarefa=tarefa, ignorar=ignorar, semente=semente,
     )
     try:
-        env.carregar_dataset("main", path=dataset, sample_size=tamanho_amostra, separador=separador, metrica=metrica)
+        declaracoes = json.loads(metadados.read_text(encoding="utf-8-sig")) if metadados is not None else {}
+        if not isinstance(declaracoes, dict):
+            raise ValueError("Os metadados devem ser um objeto JSON indexado por coluna.")
+        env.carregar_dataset("main", path=dataset, sample_size=tamanho_amostra, separador=separador,
+                            metrica=metrica, metadados=declaracoes)
     except (OSError, ValueError) as erro:
         raise SystemExit(f"Não foi possível carregar o dataset: {erro}") from erro
 
@@ -59,6 +65,10 @@ def main(
     print(f" Métrica de seleção na validação interna: {NOMES_METRICAS[env.metrica_principal]}")
     print(f" Estabilidade mínima por modelo: {limiar_estabilidade_modelo:g} | Semente: {semente}")
     print(f" Limite de tempo de treino por modelo: {limite_tempo_modelo:g} s")
+    print(f" Divisão interna aleatória: {len(env.raw_data)} treino / {len(env.raw_test)} validação"
+          f"{' (estratificada pelo alvo)' if tarefa == 'classificacao' else ''}")
+    if metadados is not None:
+        print(f" Metadados de entrada: {metadados}")
     print(f" Injeção de falhas no treino: {'ativada' if simular_falhas else 'desativada'}")
     print("=" * 75)
 
@@ -119,6 +129,7 @@ if __name__ == "__main__":
     parser.add_argument("--metrica", choices=[m for opcoes in METRICAS_SELECAO.values() for m in opcoes],
                         help="Métrica de seleção interna. Padrões: accuracy em classificação, r2 em regressão e roc_auc no exemplo Bank Churn.")
     parser.add_argument("--ignorar", action="append", help="Coluna de entrada a excluir. Pode ser repetido.")
+    parser.add_argument("--metadados", type=Path, help="JSON opcional com declarações por coluna.")
     parser.add_argument("--tamanho-amostra", type=int, default=0,
                         help="Limite de linhas para uma rodada rápida de seleção. O padrão (0) usa todos os dados de treino.")
     parser.add_argument("--separador", default=",", help="Separador de campos do CSV.")

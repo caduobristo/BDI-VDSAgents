@@ -51,6 +51,61 @@ A divisão é aleatória. Para séries temporais ou medições repetidas do
 mesmo indivíduo, use um protocolo de validação adequado ao problema
 antes de interpretar os resultados como desempenho em dados novos.
 
+### Metadados e escolhas de preparo
+
+Opcionalmente, passe `--metadados caminho.json`. O arquivo associa os nomes
+das colunas de entrada a declarações. O alvo continua sendo informado na CLI.
+
+```json
+{
+  "chave": {"papel": "identificador"},
+  "acabamento": {"tipo": "categorica", "ausencia": "informativa"},
+  "data_medicao": {"tipo": "data", "formato": "%d/%m/%Y"}
+}
+```
+
+- `papel` aceita `variavel` (padrão), `identificador` ou `ignorar`. Os dois últimos
+  excluem a coluna do preparo. Na avaliação externa, `--id-coluna` continua definindo a chave de alinhamento.
+- `tipo` aceita `numerica`, `categorica` ou `data`. Sem declaração, o Explore usa o tipo do CSV
+  e reconhece texto numérico quando todos os valores presentes no treino interno são convertíveis.
+  `formato` é obrigatório para datas. Os atributos usados são mês, dia do mês e dia da semana
+  (segunda-feira = 0), com mediana para atributos ausentes ou de datas inválidas.
+- `ausencia` aceita `desconhecida` (padrão) ou `informativa` em colunas declaradas categóricas.
+  Nessa última condição o one-hot inclui `Missing`. Um valor literal `Missing` tem o mesmo significado.
+
+O Explore registra tipos, ausentes, valores inválidos, cardinalidade, constantes,
+quartis e extremos no treino interno. O Plano A usa média nas numéricas e
+moda nas categóricas por padrão. A mediana é escolhida a partir de 15% de valores
+indisponíveis, ou quando há valores a imputar e ao menos 5% dos valores observados
+ficam fora de `Q1 − 1,5 × IQR` a `Q3 + 1,5 × IQR`, com IQR positivo.
+O plano exclui entradas sem variação útil, preservando uma entrada se todas forem
+constantes ou vazias. A primeira reprovação do PCS aciona a contingência,
+com imputação por vizinhos e limitação de extremos nas numéricas com IQR positivo.
+
+Possíveis IDs são sinalizados por unicidade de pelo menos 98%, com no mínimo dez
+valores presentes e até 5% sem valor. Para inteiros, a ocupação do intervalo deve
+ser de pelo menos 50%. Um possível proxy exige associação de pelo menos 0,98
+com o alvo, em ao menos 30 pares completos e 80% do treino. Pearson é usado
+para regressão com entradas numéricas e para classificação binária numérica,
+e pureza bidirecional para entradas de baixa cardinalidade em classificação.
+Esses alertas pedem interpretação de domínio. As exclusões seguem o papel
+declarado e as regras de variação do treino. O reajuste externo mantém as
+decisões e os níveis do one-hot definidos no treino interno.
+
+Em Ames Houses, [a configuração de exemplo](docs/metadados/ames-houses.json)
+declara `Missing` onde o dicionário original associa a ausência à inexistência
+de um atributo. Colunas com significado ambíguo neste CSV, como `Bsmt Exposure`,
+conservam o padrão. Compare as duas opções rodando a mesma avaliação com e sem
+`--metadados docs/metadados/ames-houses.json`. [Dicionário de De Cock](https://github.com/odsti/datasets/blob/main/ames_houses/DataDocumentation.txt)
+
+O [exemplo de Seoul Bike](docs/metadados/seoul-bike.json) exige a coluna `Date`
+da publicação original. Os CSVs do clone omitem essa coluna. Para exercitar
+a data com as mesmas partições, acrescente-a às cópias do treino e do teste por
+`ID`, que corresponde à posição de origem começando em 1. Informe o treino em
+`--dataset`, o teste em `--teste-externo` e o gabarito do clone em `--rotulos-externos`.
+Os atributos de calendário preservam os índices das partições. Para avaliar
+previsão futura, a divisão e as perturbações precisam respeitar o tempo. [Fonte UCI](https://archive.ics.uci.edu/dataset/560/seoul%2Bbike%2Bsharing%2Bdemand)
+
 ### Contrato entre os agentes
 
 O ambiente separa os dados em 75% para treino e 25% para validação interna,
@@ -81,8 +136,8 @@ as matrizes de correlação. O limiar padrão é 0,75.
 ### Onde alterar cada agente
 
 - **ExploreAgent** em [agents/explore_agent.py](agents/explore_agent.py).
-  Defina a estratégia em `PREPARO_PADRAO` ou `PREPARO_CONTINGENCIA`, ou
-  escolha a estratégia no plano e passe-a a `aplicar_preparo`. A função de
+  Ajuste as regras em `decidir_preparo`. `PREPARO_PADRAO` e `PREPARO_CONTINGENCIA`
+  também aceitam uma estratégia com um construtor próprio. A função de
   construção recebe as variáveis do treino e retorna um transformador clonável
   pelo scikit-learn. O transformador recebe `X` e `y` no ajuste, funciona
   com `X` na transformação e retorna um DataFrame com índice preservado.

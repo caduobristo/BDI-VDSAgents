@@ -7,6 +7,7 @@ import pandas as pd
 from sklearn.base import clone
 from sklearn.model_selection import train_test_split
 
+from tools.exploration import validar_metadados
 from tools.modeling import METRICAS_SELECAO, avaliar_modelos
 from tools.unit_test import run_data_cleaning_tests
 
@@ -38,6 +39,7 @@ class DataScienceEnv(Environment):
         self.metrica_principal = METRICAS_SELECAO[tarefa][0]
         self.identifier_columns = ignorar
         self._colunas_ignoradas: List[str] = []
+        self.metadados = {}
         self._linhas_originais: Optional[pd.DataFrame] = None
         self._coluna_simulada: Optional[str] = None
 
@@ -48,6 +50,7 @@ class DataScienceEnv(Environment):
         sample_size: int = 0,
         separador: str = ",",
         metrica: Optional[str] = None,
+        metadados: Optional[dict] = None,
     ) -> Dict[str, Any]:
         """Carrega e armazena os dados brutos no ambiente."""
         if sample_size < 0:
@@ -68,6 +71,10 @@ class DataScienceEnv(Environment):
         ]
         if alvo in ignoradas or set(ignoradas) - set(df.columns):
             raise ValueError("As colunas a ignorar devem existir no CSV e ser diferentes do alvo.")
+        metadados = {} if metadados is None else metadados
+        validar_metadados(metadados, df.columns, alvo)
+        ignoradas.extend(col for col, regra in metadados.items()
+                         if regra.get("papel", "variavel") != "variavel" and col not in ignoradas)
         if len(set(df.columns) - {alvo, *ignoradas}) == 0:
             raise ValueError("O CSV precisa de pelo menos uma coluna de entrada.")
         df = df.drop_duplicates()
@@ -103,6 +110,7 @@ class DataScienceEnv(Environment):
         self._coluna_simulada = coluna_simulada
         self.metrica_principal = metrica
         self._colunas_ignoradas = ignoradas
+        self.metadados = metadados
         self.processed_data = None
         self.preprocessador = None
         self.colunas_entrada = []
@@ -151,6 +159,12 @@ class DataScienceEnv(Environment):
         return dados.drop(columns=[self.target_column, *self._colunas_ignoradas]).replace(
             [np.inf, -np.inf], np.nan
         )
+
+    def obter_dados_exploracao(self, agt: str):
+        if self.raw_data is None:
+            raise ValueError("Carregue o dataset antes de executar a exploração.")
+        return (self._features(self.raw_data), self.raw_data[self.target_column], self.tarefa,
+                self.metadados, self._colunas_ignoradas)
 
     def aplicar_preparo(self, agt: str, estrategia: str, construir) -> Dict[str, Any]:
         if self.raw_data is None:
