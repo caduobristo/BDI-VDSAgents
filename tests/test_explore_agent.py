@@ -3,6 +3,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -10,8 +11,10 @@ from sklearn.base import clone
 
 from agents.explore_agent import ExploreAgent
 from environment.ds_environment import DataScienceEnv
+from tools.comparar_preparos import comparar_imputacoes
 from tools.exploration import validar_metadados
-from tools.preprocessing import criar_preprocessador_por_perfil
+from tools.modeling import avaliar_modelos
+from tools.preprocessing import criar_preprocessador_por_perfil, criar_tratamento_numerico
 
 
 class ExploreAgentTest(unittest.TestCase):
@@ -50,6 +53,57 @@ class ExploreAgentTest(unittest.TestCase):
         self.assertIn("n=40", decisoes["sinal"]["alertas"][0])
         self.assertEqual(decisoes["sequencia"]["acao"], "media")
         self.assertEqual(decisoes["sinal"]["acao"], "moda")
+
+    def test_colinearidade_exige_pares_completos_e_preserva_variaveis(self):
+        base = np.arange(40, dtype=float)
+        treino = pd.DataFrame({"base": base, "inversa": -2 * base, "poucos_pares": base * 2,
+                               "constante": 5})
+        treino.loc[:7, "inversa"] = np.nan
+        treino.loc[:8, "poucos_pares"] = np.nan
+        alvo = pd.Series([0, 1] * 20)
+        decisoes = ExploreAgent.decidir_preparo(treino, alvo, "classificacao", {})
+        alertas = [alerta for d in decisoes.values() for alerta in d["alertas"] if "colinearidade" in alerta]
+        alerta, = alertas
+        self.assertIn("'inversa'", alerta)
+        self.assertIn("r=-1.0000", alerta)
+        self.assertIn("n=32/40", alerta)
+        for coluna in ("base", "inversa", "poucos_pares"):
+            self.assertNotEqual(decisoes[coluna]["acao"], "excluir")
+
+    def test_tratamentos_numericos_podem_ser_aplicados_separadamente(self):
+        treino = pd.DataFrame({"valor": [0, 1, 2, 3, 4, 5, np.nan], "esparsa": [0, 0, 0, 0, 0, 4, 0]})
+        validacao = pd.DataFrame({"valor": [100, np.nan], "esparsa": [10, np.nan]}, index=[10, 11])
+
+        extremos = clone(criar_tratamento_numerico(limitar_extremos=True)).fit(treino).transform(validacao)
+        self.assertEqual(extremos.loc[10, "valor"], 7.5)
+        self.assertEqual(extremos.loc[10, "esparsa"], 10)
+        self.assertTrue(pd.isna(extremos.loc[11, "valor"]))
+
+        imputados = criar_tratamento_numerico(imputacao="mediana").fit(treino).transform(validacao)
+        self.assertEqual(imputados.loc[10, "valor"], 100)
+        self.assertEqual(imputados.loc[11, "valor"], 2.5)
+
+        escala = criar_tratamento_numerico(padronizar=True).fit(treino).transform(validacao)
+        self.assertAlmostEqual(escala.loc[10, "valor"], (100 - 2.5) / treino["valor"].std(ddof=0))
+        self.assertTrue(pd.isna(escala.loc[11, "valor"]))
+
+    def test_comparacao_mantem_modelo_particao_e_codificacao(self):
+        env = DataScienceEnv("TesteComparacaoPreparo", alvo="SalePrice", tarefa="regressao", semente=13)
+        env.carregar_dataset("TesteComparacaoPreparo", "data/ames_houses/train.csv", sample_size=200,
+                             metadados={"Order": {"papel": "identificador"},
+                                        "Alley": {"tipo": "categorica", "ausencia": "informativa"}})
+        with patch("tools.comparar_preparos.avaliar_modelos", wraps=avaliar_modelos) as avaliar:
+            resultado = comparar_imputacoes(env, "RandomForest")
+
+        moda, explicita = avaliar.call_args_list
+        for chamada in (moda, explicita):
+            self.assertTrue(chamada.args[1].index.equals(env.raw_data.index))
+            self.assertTrue(chamada.args[3].index.equals(env.raw_test.index))
+            self.assertEqual(chamada.kwargs["candidatos"]["RandomForest"].random_state, 13)
+        self.assertTrue(moda.args[1].columns.equals(explicita.args[1].columns))
+        self.assertEqual(moda.args[1]["Alley_Missing"].sum(), 0)
+        self.assertEqual(explicita.args[1]["Alley_Missing"].sum(), resultado["ausentes_treino"]["Alley"])
+        self.assertEqual(list(resultado["condicoes"]), ["moda", "Missing"])
 
     def test_missing_e_calendario_preservam_indice_e_esquema_no_reajuste(self):
         treino = pd.DataFrame({"item": ["A", None, "A"], "dia": ["31/01/2024", "erro", "02/03/2024"]},

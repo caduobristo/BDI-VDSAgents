@@ -1,5 +1,7 @@
 """Metadados declarados e evidências calculadas no treino interno."""
 
+from math import ceil
+
 import numpy as np
 import pandas as pd
 
@@ -86,3 +88,17 @@ def associacao_com_alvo(valores, alvo, tarefa):
         y = y if tarefa == "regressao" else pd.Series(pd.factorize(y)[0], index=y.index)
         return "pearson_absoluto", abs(float(x.corr(y))), len(pares)
     return None
+
+
+def correlacoes_extremas(numericas, *, limiar, minimo_pares, cobertura):
+    """Retorna pares numéricos com Pearson alto em registros completos."""
+    if len(numericas) < 2:
+        return
+    dados = pd.DataFrame(numericas)
+    minimo = max(minimo_pares, ceil(cobertura * len(dados)))
+    correlacoes = dados.corr(min_periods=minimo)
+    fortes = np.triu(correlacoes.abs().to_numpy() >= limiar, k=1)
+    for i, j in zip(*np.nonzero(fortes)):
+        primeira, segunda = dados.columns[[i, j]]
+        n = int(dados[[primeira, segunda]].notna().all(axis=1).sum())
+        yield primeira, segunda, float(correlacoes.iat[i, j]), n

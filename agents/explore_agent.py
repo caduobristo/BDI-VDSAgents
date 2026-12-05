@@ -2,7 +2,7 @@
 from functools import partial
 from typing import Any, Optional
 from maspy import Agent, Belief, Goal, achieve, gain, pl, tell, Any as MaspyAny
-from tools.exploration import associacao_com_alvo, perfil_coluna
+from tools.exploration import associacao_com_alvo, correlacoes_extremas, perfil_coluna
 from tools.preprocessing import criar_preprocessador, criar_preprocessador_por_perfil
 
 
@@ -21,6 +21,9 @@ class ExploreAgent(Agent):
     LIMIAR_UNICIDADE_ID = 0.98
     LIMIAR_OCUPACAO_ID = 0.50
     LIMIAR_PROXY = 0.98
+    LIMIAR_COLINEARIDADE = 0.98
+    PARES_MINIMOS_COLINEARIDADE = 30
+    COBERTURA_COLINEARIDADE = 0.80
 
     def __init__(self, name: Optional[str] = "ExploreAgent"):
         super().__init__(
@@ -37,6 +40,7 @@ class ExploreAgent(Agent):
     @classmethod
     def decidir_preparo(cls, features, alvo, tarefa, metadados):
         decisoes = {}
+        numericas = {}
         for coluna, valores in features.items():
             regra = metadados.get(coluna, {})
             perfil, observados = perfil_coluna(valores, regra)
@@ -80,6 +84,20 @@ class ExploreAgent(Agent):
                 "alternativa": acao, "alertas": alertas,
             }
 
+            if tipo == "numerica" and niveis > 1:
+                numericas[coluna] = observados
+
+        for primeira, segunda, r, n in correlacoes_extremas(
+            numericas, limiar=cls.LIMIAR_COLINEARIDADE, minimo_pares=cls.PARES_MINIMOS_COLINEARIDADE,
+            cobertura=cls.COBERTURA_COLINEARIDADE,
+        ):
+            decisoes[primeira]["alertas"].append(
+                f"colinearidade extrema com '{segunda}' (Pearson r={r:.4f}; "
+                f"|r| >= {cls.LIMIAR_COLINEARIDADE:.2f}; n={n}/{len(features)} pares completos; "
+                f"mínimo de {cls.PARES_MINIMOS_COLINEARIDADE} pares e {cls.COBERTURA_COLINEARIDADE:.0%} de cobertura). "
+                "Ambas as colunas foram mantidas"
+            )
+
         if all(d["acao"] == "excluir" for d in decisoes.values()):
             reserva = max(decisoes.values(), key=lambda d: d["perfil"]["observados"])
             reserva.update(acao=reserva["alternativa"], motivo="preserva uma entrada quando todas são constantes ou vazias")
@@ -101,7 +119,7 @@ class ExploreAgent(Agent):
                              f"extremos IQR={perfil['extremos_iqr']} ({perfil['proporcao_extremos_iqr']:.2%})")
             self.print(f"{coluna} | {detalhes} | {decisao['acao']}: {decisao['motivo']}.")
             for alerta in decisao["alertas"]:
-                self.print(f"Alerta em {coluna}: {alerta}. Ação conforme perfil e metadados.")
+                self.print(f"Alerta em {coluna}: {alerta}. Preparo aplicado à coluna: {decisao['acao']}.")
 
     def construir_preparo(self, plano, padrao, *, robusto=False):
         if plano != padrao:

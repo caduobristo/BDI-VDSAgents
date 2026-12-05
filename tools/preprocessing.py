@@ -6,30 +6,41 @@ import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import KNNImputer, SimpleImputer
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 
 from tools.exploration import ler_datas
 
 
-class RobustNumericImputer(TransformerMixin, BaseEstimator):
-    """Limita extremos por IQR e calcula vizinhos em escala padronizada."""
+class LimitadorIQR(TransformerMixin, BaseEstimator):
+    """Limita extremos usando os quartis do treino."""
 
     def fit(self, X, y=None):
         q1, q3 = X.quantile(0.25), X.quantile(0.75)
         spread = (1.5 * (q3 - q1)).replace(0, np.nan)
         self.lower_, self.upper_ = q1 - spread, q3 + spread
-        clipped = X.clip(self.lower_, self.upper_, axis="columns")
-        self.scaler_ = StandardScaler().fit(clipped)
-        self.imputer_ = KNNImputer(n_neighbors=5, keep_empty_features=True)
-        self.imputer_.fit(self.scaler_.transform(clipped))
         self.feature_names_in_ = X.columns.to_numpy()
         return self
 
     def transform(self, X):
-        clipped = X.clip(self.lower_, self.upper_, axis="columns")
-        scaled = self.scaler_.transform(clipped)
-        values = self.scaler_.inverse_transform(self.imputer_.transform(scaled))
+        return X.clip(self.lower_, self.upper_, axis="columns")
+
+    def get_feature_names_out(self, input_features=None):
+        return self.feature_names_in_
+
+
+class RobustNumericImputer(TransformerMixin, BaseEstimator):
+    """Compõe a contingência e devolve os valores à escala original."""
+
+    def fit(self, X, y=None):
+        self.preparo_ = criar_tratamento_numerico(imputacao="knn", limitar_extremos=True, padronizar=True)
+        self.preparo_.fit(X)
+        self.feature_names_in_ = self.preparo_.feature_names_in_
+        return self
+
+    def transform(self, X):
+        escalados = self.preparo_.transform(X)
+        values = self.preparo_.named_steps["escala"].inverse_transform(escalados)
         # Colunas inteiramente vazias no treino não têm escala estimável.
         return pd.DataFrame(values, index=X.index, columns=X.columns).fillna(0.0)
 
@@ -61,6 +72,23 @@ def normalizar_numericas(dados):
     return dados.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
 
 
+def criar_tratamento_numerico(*, imputacao=None, limitar_extremos=False, padronizar=False):
+    """Compõe conversão, limites por IQR, escala e imputação selecionados."""
+    etapas = [("conversao", FunctionTransformer(normalizar_numericas, feature_names_out="one-to-one"))]
+    if limitar_extremos:
+        etapas.append(("extremos", LimitadorIQR()))
+    if padronizar:
+        etapas.append(("escala", StandardScaler()))
+    if imputacao in ("media", "mediana"):
+        estrategia = "mean" if imputacao == "media" else "median"
+        etapas.append(("imputacao", SimpleImputer(strategy=estrategia, keep_empty_features=True)))
+    elif imputacao == "knn":
+        etapas.append(("imputacao", KNNImputer(n_neighbors=5, keep_empty_features=True)))
+    elif imputacao is not None:
+        raise ValueError("Imputação numérica inválida. Use media, mediana ou knn.")
+    return Pipeline(etapas).set_output(transform="pandas")
+
+
 def normalizar_categoricas(dados):
     return dados.astype("string").astype(object).where(dados.notna(), np.nan)
 
@@ -85,13 +113,11 @@ def criar_preprocessador_por_perfil(features, acoes, metadados, *, robusto=False
         grupos[acao].append(coluna)
 
     transformadores = []
-    for estrategia, imputacao in (("media", "mean"), ("mediana", "median"), ("knn_iqr", None)):
+    for estrategia in ("media", "mediana", "knn_iqr"):
         if grupos[estrategia]:
-            numerico = (RobustNumericImputer() if imputacao is None
-                        else SimpleImputer(strategy=imputacao, keep_empty_features=True))
-            transformadores.append((estrategia, make_pipeline(
-                FunctionTransformer(normalizar_numericas, feature_names_out="one-to-one"), numerico,
-            ), grupos[estrategia]))
+            numerico = (RobustNumericImputer() if estrategia == "knn_iqr"
+                        else criar_tratamento_numerico(imputacao=estrategia))
+            transformadores.append((estrategia, numerico, grupos[estrategia]))
 
     for estrategia in ("moda", "Missing"):
         colunas = grupos[estrategia]
