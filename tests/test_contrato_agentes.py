@@ -114,7 +114,18 @@ ModelAgent.utilidade = staticmethod(utilidade_por_acuracia)
     def test_reprovacao_por_previsibilidade_aciona_selecao_de_variaveis(self):
         log, relatorio, predicoes = self.executar("pcs_agent.py", """
 
-PCSAgent.causa_principal = staticmethod(lambda auditorias: "previsibilidade")
+auditar_original = PCSAgent.auditar_predicoes_pcs
+
+
+def auditar(self, dados, limiar_estabilidade, limite_tempo):
+    if dados["plano"] == "todas_as_variaveis":
+        for candidato in dados["models"].values():
+            candidato["metricas"]["roc_auc"] = 0.50
+            candidato["perturbation_stability"] = 1.0
+    return auditar_original(self, dados, limiar_estabilidade, limite_tempo)
+
+
+PCSAgent.auditar_predicoes_pcs = auditar
 """, "--limiar-estabilidade-modelo", "0.95")
         primeira, segunda = relatorio["historico_modelagem"]
         self.assertEqual(primeira["causa"], "previsibilidade")
@@ -135,6 +146,39 @@ PCSAgent.causa_principal = staticmethod(lambda auditorias: "previsibilidade")
         modelo = make_pipeline(StandardScaler(), modelo).fit(preparo.fit_transform(entradas)[variaveis], treino["Exited"])
         esperado = modelo.predict_proba(preparo.transform(teste[entradas.columns])[variaveis])[:, 1]
         np.testing.assert_allclose(predicoes["probabilidade_classe_positiva"], esperado)
+
+    def test_reprovacao_mista_aproveita_o_plano_regularizado_restante(self):
+        _, relatorio, _ = self.executar("pcs_agent.py", """
+
+auditar_original = PCSAgent.auditar_predicoes_pcs
+
+
+def auditar(self, dados, limiar_estabilidade, limite_tempo):
+    if dados["plano"] == "todas_as_variaveis":
+        for candidato in dados["models"].values():
+            candidato["metricas"]["roc_auc"] = 0.50
+            candidato["perturbation_stability"] = 1.0
+    elif dados["plano"] == "selecao_de_variaveis":
+        for candidato in dados["models"].values():
+            candidato["metricas"]["roc_auc"] = 0.90
+            candidato["perturbation_stability"] = 1.0
+        dados["models"]["RandomForest"]["tempo_treino_segundos"] = limite_tempo + 1
+        dados["models"]["LogisticRegression"]["perturbation_stability"] = 0.50
+    return auditar_original(self, dados, limiar_estabilidade, limite_tempo)
+
+
+PCSAgent.auditar_predicoes_pcs = auditar
+""")
+        primeira, segunda, terceira = relatorio["historico_modelagem"]
+        self.assertEqual(primeira["causa"], "previsibilidade")
+        self.assertEqual(segunda["plano"], "selecao_de_variaveis")
+        self.assertEqual(segunda["modelos"]["RandomForest"]["causas"], ["computabilidade"])
+        self.assertEqual(segunda["modelos"]["LogisticRegression"]["causas"], ["estabilidade"])
+        self.assertEqual(segunda["causa"], "estabilidade")
+        self.assertEqual(segunda["mensagem"], "replanejar_modelagem")
+        self.assertEqual(terceira["plano"], "modelos_regularizados")
+        self.assertEqual(relatorio["selecao_interna"]["status_pcs"], "CERTIFICADO")
+        self.assertIn(relatorio["modelo"], terceira["aprovados"])
 
     def test_falha_no_treino_encerra_todos_os_agentes(self):
         processo = self.executar("model_agent.py", """

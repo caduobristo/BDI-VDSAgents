@@ -126,11 +126,10 @@ o primeiro cujo contexto é verdadeiro:
 | `selecao_de_variaveis`  | qualquer reprovação, ao menos duas variáveis, plano ainda não usado | Metade das variáveis com maior estatística F no treino interno                                             |
 
 O PCS classifica cada reprovação como `previsibilidade`, `estabilidade` ou
-`computabilidade`. A causa principal da tentativa é computabilidade, se o tempo
-estourou, depois estabilidade, se algum candidato falhou nela, e por fim
-previsibilidade. Cada envio do ModelAgent informa em `planos_disponiveis` se ainda
-há plano aplicável para cada causa. O PCS só pede replanejamento nesse caso, então
-a modelagem tem no máximo três tentativas. A lista de variáveis do plano reduzido
+`computabilidade`. Ao replanejar, o PCS prioriza as causas com plano disponível
+na ordem computabilidade, estabilidade e previsibilidade. Se os planos aplicáveis
+se esgotarem, o relatório registra a causa de maior prioridade da reprovação.
+A modelagem tem no máximo três tentativas. A lista de variáveis do plano reduzido
 fica fixa nos bootstraps, na validação e no reajuste externo. Todos os planos usam
 os mesmos clientes, amostras bootstrap e limiares.
 

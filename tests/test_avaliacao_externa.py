@@ -43,6 +43,13 @@ class AvaliacaoExternaTest(unittest.TestCase):
         assinatura = hashlib.sha256((pasta / "predicoes.csv").read_bytes()).hexdigest()
         return relatorio, assinatura
 
+    def test_semente_maxima_conclui_bootstrap_e_avaliacao_externa(self):
+        with TemporaryDirectory() as temp:
+            relatorio, _ = self.executar(Path(temp), "--tamanho-amostra", "1000", "--semente", str(2**32 - 1))
+        self.assertEqual(relatorio["selecao_interna"]["status_pcs"], "CERTIFICADO")
+        self.assertEqual(relatorio["linhas_teste_externo"], 57762)
+        self.assertTrue(np.isfinite(relatorio["metricas_externas"]["nps"]))
+
     def test_inverter_rotulos_so_altera_metricas_externas(self):
         with TemporaryDirectory() as temp:
             pasta = Path(temp)

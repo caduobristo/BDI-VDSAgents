@@ -58,16 +58,13 @@ class PCSAgent(Agent):
         self.stop_cycle()
 
     @staticmethod
-    def causa_principal(auditorias):
-        """
-        a causa principal é computabilidade, estabilidade ou previsibilidade, nesta ordem de prioridade.
-        retorna a primeira causa encontrada na ordem de prioridade, ou previsibilidade se nenhuma das outras for encontrada.
-        """
+    def causa_principal(auditorias, planos_disponiveis=None):
+        """Prioriza as causas observadas, considerando os planos disponíveis quando informados."""
         causas = {causa for auditoria in auditorias.values() for causa in auditoria["causas"]}
-        for causa in ("computabilidade", "estabilidade"):
-            if causa in causas:
+        for causa in ("computabilidade", "estabilidade", "previsibilidade"):
+            if causa in causas and (planos_disponiveis is None or planos_disponiveis.get(causa, False)):
                 return causa
-        return "previsibilidade"
+        return None
 
     def auditar_predicoes_pcs(self, predictions_data, limiar_estabilidade, limite_tempo=TEMPO_MAXIMO_MODELO):
         """Aprova ou reprova cada candidato. A escolha entre os aprovados é do ModelAgent."""
@@ -142,9 +139,13 @@ class PCSAgent(Agent):
                        f"| treino={resultado['tempo_treino_segundos']:.3f}s" + (f" | {motivo}" if motivo else ""))
 
         sem_modelo = not certificate["aprovados"]
-        # se não houver modelo aprovado, a causa principal é computabilidade, estabilidade ou previsibilidade, nesta ordem de prioridade
-        causa = self.causa_principal(tentativa["modelos"]) if sem_modelo else None
-        replanejar = sem_modelo and predictions_data["planos_disponiveis"].get(causa, False)
+        causa = None
+        replanejar = False
+        if sem_modelo:
+            causa = self.causa_principal(tentativa["modelos"], predictions_data["planos_disponiveis"])
+            replanejar = causa is not None
+            if not replanejar:
+                causa = self.causa_principal(tentativa["modelos"])
         tentativa["causa"] = causa
         tentativa["tentativa"] = len(self.historico_modelagem) + 1
         tentativa["crenca"] = "nenhum_modelo_aprovado" if sem_modelo else "modelo_aprovado"

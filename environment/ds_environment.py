@@ -212,7 +212,7 @@ class DataScienceEnv(Environment):
             perturbed_df = self.processed_data.sample(
                 n=n_samples,
                 replace=True,
-                random_state=self.semente + i * 17,
+                random_state=(self.semente + i * 17) % (2**32),
             )
             if self.tarefa == "classificacao":
                 alvo = self.target_column

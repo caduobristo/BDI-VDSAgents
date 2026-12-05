@@ -186,8 +186,6 @@ class ModelAgent(Agent):
 
     @pl(gain, Goal("replanejar_modelagem", MaspyAny))
     def replanejar_modelagem(self, src: str, auditoria: Any) -> None:
-        # verifica se o plano regularizado já foi usado. caso não, adiciona crença de plano usado e inicia a modelagem com candidatos regularizados.
-        # ele replaneja quando o PCS reprovou todos os candidatos, e a causa principal é computabilidade, estabilidade ou previsibilidade, nesta ordem de prioridade.
         causa = auditoria["causa"]
         self.rm(Belief("reprovacao", MaspyAny))
         self.rm(Belief("nenhum_modelo_aprovado", MaspyAny))
