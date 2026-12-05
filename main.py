@@ -22,7 +22,7 @@ def main(
     limiar_estabilidade_modelo: float = 0.80,
     teste_externo: Path | None = None, id_coluna: str | None = None, alvo_externo: str | None = None,
     semente: int = 42, limite_tempo_modelo: float = 30.0,
-    metadados: Path | None = None,
+    metadados: Path | bool | None = None,
 ):
     if not 0 <= limiar_estabilidade <= 1:
         raise SystemExit("O limiar de estabilidade deve estar entre 0 e 1.")
@@ -40,6 +40,9 @@ def main(
     elif alvo is None:
         raise SystemExit("Informe a coluna alvo com --alvo ao passar --dataset.")
 
+    if metadados is True:
+        metadados = Path(dataset).with_name("metadados.json")
+
     if not avaliacao_externa and (teste_externo or rotulos_externos or saida_externa or alvo_externo):
         raise SystemExit("Use --avaliacao-externa para configurar os arquivos ou o alvo externo.")
     if avaliacao_externa or id_coluna is not None:
@@ -51,7 +54,7 @@ def main(
         alvo=alvo, tarefa=tarefa, ignorar=ignorar, semente=semente,
     )
     try:
-        declaracoes = json.loads(metadados.read_text(encoding="utf-8-sig")) if metadados is not None else {}
+        declaracoes = json.loads(metadados.read_text(encoding="utf-8-sig")) if metadados else {}
         if not isinstance(declaracoes, dict):
             raise ValueError("Os metadados devem ser um objeto JSON indexado por coluna.")
         env.carregar_dataset("main", path=dataset, sample_size=tamanho_amostra, separador=separador,
@@ -67,8 +70,7 @@ def main(
     print(f" Limite de tempo de treino por modelo: {limite_tempo_modelo:g} s")
     print(f" Divisão interna aleatória: {len(env.raw_data)} treino / {len(env.raw_test)} validação"
           f"{' (estratificada pelo alvo)' if tarefa == 'classificacao' else ''}")
-    if metadados is not None:
-        print(f" Metadados de entrada: {metadados}")
+    print(f" Metadados de entrada: {metadados if metadados else 'desativados'}")
     print(f" Injeção de falhas no treino: {'ativada' if simular_falhas else 'desativada'}")
     print("=" * 75)
 
@@ -112,6 +114,7 @@ def main(
                 chave=id_coluna, alvo=alvo, alvo_externo=alvo_externo or alvo,
                 tarefa=tarefa, separador=separador,
                 n_treino_interno=len(env.raw_data), n_validacao=len(env.raw_test),
+                metadados={"arquivo": str(metadados), "colunas": declaracoes} if metadados else None,
             )
         except (ValueError, OSError) as erro:
             raise SystemExit(f"Falha na avaliação externa: {erro}") from erro
@@ -129,7 +132,11 @@ if __name__ == "__main__":
     parser.add_argument("--metrica", choices=[m for opcoes in METRICAS_SELECAO.values() for m in opcoes],
                         help="Métrica de seleção interna. Padrões: accuracy em classificação, r2 em regressão e roc_auc no exemplo Bank Churn.")
     parser.add_argument("--ignorar", action="append", help="Coluna de entrada a excluir. Pode ser repetido.")
-    parser.add_argument("--metadados", type=Path, help="JSON opcional com declarações por coluna.")
+    grupo_metadados = parser.add_mutually_exclusive_group()
+    grupo_metadados.add_argument("--metadados", type=Path, nargs="?", const=True, metavar="JSON",
+                                 help="Lê o JSON informado ou metadados.json ao lado do CSV de treino.")
+    grupo_metadados.add_argument("--sem-metadados", dest="metadados", action="store_const", const=False,
+                                 help="Executa sem JSON de metadados. Este é o comportamento padrão.")
     parser.add_argument("--tamanho-amostra", type=int, default=0,
                         help="Limite de linhas para uma rodada rápida de seleção. O padrão (0) usa todos os dados de treino.")
     parser.add_argument("--separador", default=",", help="Separador de campos do CSV.")

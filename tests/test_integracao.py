@@ -67,6 +67,25 @@ class FluxoAgentesTest(unittest.TestCase):
                 self.verificar_entrega(resultado)
                 self.assertIn(metrica, resultado.stdout)
 
+    def test_compara_ames_com_e_sem_json_ao_lado_do_treino(self):
+        opcoes = ("--dataset", "data/ames_houses/train.csv", "--alvo", "SalePrice",
+                  "--tarefa", "regressao", "--id-coluna", "Order", "--avaliacao-externa")
+        with TemporaryDirectory() as temp:
+            relatorios = []
+            for modo, acao in (("--metadados", "Missing"), ("--sem-metadados", "moda")):
+                with self.subTest(modo=modo):
+                    pasta = Path(temp) / modo.removeprefix("--")
+                    resultado = self.executar(*opcoes, modo, "--saida-externa", str(pasta))
+                    self.verificar_entrega(resultado)
+                    self.assertRegex(resultado.stdout, rf"Alley \| [^\r\n]+\| {acao}:")
+                    arquivo, = pasta.glob("*/relatorio.json")
+                    relatorios.append(json.loads(arquivo.read_text(encoding="utf8")))
+            com, sem = relatorios
+            self.assertEqual(Path(com["metadados"]["arquivo"]), Path("data/ames_houses/metadados.json"))
+            self.assertEqual(com["metadados"]["colunas"]["Alley"]["ausencia"], "informativa")
+            self.assertIsNone(sem["metadados"])
+            self.assertEqual(com["linhas_teste_externo"], sem["linhas_teste_externo"])
+
     def test_alvo_ausente_no_csv(self):
         resultado = self.executar("--dataset", "data/online_shopping/train.csv", "--alvo", "Inexistente")
         self.assertEqual(resultado.returncode, 1)

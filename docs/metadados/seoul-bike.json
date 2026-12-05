@@ -1,4 +1,0 @@
-{
-  "ID": {"papel": "identificador"},
-  "Date": {"tipo": "data", "formato": "%d/%m/%Y"}
-}

@@ -1,0 +1,9 @@
+{
+  "ID": {"papel": "identificador"},
+  "Month": {"tipo": "categorica"},
+  "OperatingSystems": {"tipo": "categorica"},
+  "Browser": {"tipo": "categorica"},
+  "Region": {"tipo": "categorica"},
+  "TrafficType": {"tipo": "categorica"},
+  "Weekend": {"tipo": "categorica"}
+}

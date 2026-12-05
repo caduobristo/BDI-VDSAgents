@@ -53,8 +53,25 @@ antes de interpretar os resultados como desempenho em dados novos.
 
 ### Metadados e escolhas de preparo
 
-Opcionalmente, passe `--metadados caminho.json`. O arquivo associa os nomes
-das colunas de entrada a declarações. O alvo continua sendo informado na CLI.
+Quem define o experimento fornece e valida os metadados com o conhecimento
+de domínio disponível. O arquivo associa nomes de colunas de entrada a
+declarações. O alvo continua sendo informado na CLI. Cada uma das nove bases
+do repositório tem um `metadados.json` ao lado de `train.csv`. As colunas
+que não aparecem no JSON seguem a inferência usual do ExploreAgent.
+
+- `--metadados` lê `metadados.json` ao lado do CSV de treino escolhido.
+- `--metadados caminho.json` lê um arquivo específico.
+- `--sem-metadados` executa sem as declarações. Omitir ambas as opções tem o mesmo efeito.
+
+Para comparar as duas condições, use os mesmos dados, alvo, métrica e semente.
+
+```powershell
+python main.py --dataset data/ames_houses/train.csv --alvo SalePrice --tarefa regressao --id-coluna Order --semente 42 --avaliacao-externa --metadados
+python main.py --dataset data/ames_houses/train.csv --alvo SalePrice --tarefa regressao --id-coluna Order --semente 42 --avaliacao-externa --sem-metadados
+```
+
+O relatório externo registra o caminho e o conteúdo do arquivo lido em
+`metadados`. O campo vale `null` na execução sem JSON.
 
 ```json
 {
@@ -70,8 +87,9 @@ das colunas de entrada a declarações. O alvo continua sendo informado na CLI.
   e reconhece texto numérico quando todos os valores presentes no treino interno são convertíveis.
   `formato` é obrigatório para datas. Os atributos usados são mês, dia do mês e dia da semana
   (segunda-feira = 0), com mediana para atributos ausentes ou de datas inválidas.
-- `ausencia` aceita `desconhecida` (padrão) ou `informativa` em colunas declaradas categóricas.
-  Nessa última condição o one-hot inclui `Missing`. Um valor literal `Missing` tem o mesmo significado.
+- `ausencia` descreve o significado de um valor vazio. `desconhecida` é o padrão e mantém
+  a imputação usual, como moda para categóricas. `informativa` exige `tipo: categorica`
+  e representa o vazio com uma categoria `Missing`. Um valor literal `Missing` tem o mesmo significado.
 
 O Explore registra tipos, ausentes, valores inválidos, cardinalidade, constantes,
 quartis e extremos no treino interno. O Plano A usa média nas numéricas e
@@ -92,17 +110,18 @@ Esses alertas pedem interpretação de domínio. As exclusões seguem o papel
 declarado e as regras de variação do treino. O reajuste externo mantém as
 decisões e os níveis do one-hot definidos no treino interno.
 
-Em Ames Houses, [a configuração de exemplo](docs/metadados/ames-houses.json)
-declara `Missing` onde o dicionário original associa a ausência à inexistência
-de um atributo. Colunas com significado ambíguo neste CSV, como `Bsmt Exposure`,
-conservam o padrão. Compare as duas opções rodando a mesma avaliação com e sem
-`--metadados docs/metadados/ames-houses.json`. [Dicionário de De Cock](https://github.com/odsti/datasets/blob/main/ames_houses/DataDocumentation.txt)
+Em Ames Houses, `"ausencia": "informativa"` distingue a falta do atributo
+de uma qualidade não registrada. A configuração interpreta vazios em `Alley`
+como imóvel sem acesso por viela. Em `Bsmt Qual`, `Bsmt Cond` e `BsmtFin Type 1`,
+indica imóvel sem porão. A declaração segue a mesma lógica para lareira, garagem,
+piscina, cerca e recurso adicional. Colunas com significado ambíguo neste CSV,
+como `Bsmt Exposure`, conservam o padrão. [Metadados de Ames](data/ames_houses/metadados.json) · [Dicionário de De Cock](https://github.com/odsti/datasets/blob/main/ames_houses/DataDocumentation.txt)
 
-O [exemplo de Seoul Bike](docs/metadados/seoul-bike.json) exige a coluna `Date`
-da publicação original. Os CSVs do clone omitem essa coluna. Para exercitar
-a data com as mesmas partições, acrescente-a às cópias do treino e do teste por
-`ID`, que corresponde à posição de origem começando em 1. Informe o treino em
-`--dataset`, o teste em `--teste-externo` e o gabarito do clone em `--rotulos-externos`.
+Em Seoul Bike, o `metadados.json` corresponde aos CSVs do clone. Para exercitar
+a coluna `Date` da publicação original, acrescente-a às cópias do treino e do
+teste por `ID`, que corresponde à posição de origem começando em 1. Informe as
+cópias em `--dataset` e `--teste-externo`, o gabarito em `--rotulos-externos`
+e passe `--metadados "data/Seoul Bike Sharing Demand/metadados-com-data.json"`.
 Os atributos de calendário preservam os índices das partições. Para avaliar
 previsão futura, a divisão e as perturbações precisam respeitar o tempo. [Fonte UCI](https://archive.ics.uci.edu/dataset/560/seoul%2Bbike%2Bsharing%2Bdemand)
 
@@ -254,6 +273,10 @@ de alterar o destino via `--saida-externa`.
 ```powershell
 py -3.12 -X utf8 -m tools.benchmark --max-tentativas 8
 ```
+
+Passe `--metadados` para usar o JSON de cada base ou `--sem-metadados` para
+executar a condição padrão. Cada condição grava um resumo separado. Compare
+as tentativas das mesmas bases e sementes para avaliar o efeito das declarações.
 
 O executor chama `main.py --avaliacao-externa` para cada tentativa,
 com dados de treino completos, sem simulação e com as configurações padrão

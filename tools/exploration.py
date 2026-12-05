@@ -18,7 +18,9 @@ def validar_metadados(metadados, colunas, alvo):
             raise ValueError(f"Papel inválido em '{coluna}'. Use variavel, identificador ou ignorar.")
         if tipo not in (None, "numerica", "categorica", "data"):
             raise ValueError(f"Tipo inválido em '{coluna}'. Use numerica, categorica ou data.")
-        if ausencia not in ("desconhecida", "informativa") or (ausencia == "informativa" and tipo != "categorica"):
+        if ausencia not in ("desconhecida", "informativa"):
+            raise ValueError(f"Ausência inválida em '{coluna}'. Use desconhecida ou informativa.")
+        if ausencia == "informativa" and tipo != "categorica":
             raise ValueError(f"Ausência informativa em '{coluna}' exige o tipo categorica.")
         if tipo == "data" and (not isinstance(formato, str) or not formato.strip()):
             raise ValueError(f"Informe o formato da data em '{coluna}'.")

@@ -86,13 +86,15 @@ def pontuar_predicoes(predicoes, arquivo_rotulos, *, chave, alvo, tarefa, classe
 
 def avaliar_externamente(arquivo_treino, preprocessador, certificado, *, candidato, colunas_entrada,
                         variaveis_selecionadas, arquivo_teste, arquivo_rotulos,
-                        destino, chave, alvo, alvo_externo, tarefa, separador, n_treino_interno, n_validacao):
+                        destino, chave, alvo, alvo_externo, tarefa, separador, n_treino_interno, n_validacao,
+                        metadados=None):
     nome = certificado["best_hypothesis"]
     criterio = certificado["primary_metric"]
     destino.mkdir(parents=True, exist_ok=True)
     pasta = Path(mkdtemp(prefix=f"{arquivo_treino.parent.name}-", dir=destino))
     relatorio = {
         "dataset": str(arquivo_treino),
+        "metadados": metadados,
         "tarefa": tarefa,
         "chave": chave,
         "alvo": alvo,
