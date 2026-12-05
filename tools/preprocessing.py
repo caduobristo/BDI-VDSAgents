@@ -29,6 +29,21 @@ class LimitadorIQR(TransformerMixin, BaseEstimator):
         return self.feature_names_in_
 
 
+class ModaComMissing(TransformerMixin, BaseEstimator):
+    """Usa Missing quando a reamostragem fica sem categorias observadas."""
+
+    def fit(self, X, y=None):
+        self.preenchimento_ = X.mode().reindex([0]).iloc[0].fillna("Missing")
+        self.feature_names_in_ = X.columns.to_numpy()
+        return self
+
+    def transform(self, X):
+        return X.fillna(self.preenchimento_)
+
+    def get_feature_names_out(self, input_features=None):
+        return self.feature_names_in_
+
+
 class RobustNumericImputer(TransformerMixin, BaseEstimator):
     """Compõe a contingência e devolve os valores à escala original."""
 
@@ -105,18 +120,22 @@ def extrair_calendario(dados, formato):
     )
 
 
-def criar_preprocessador_por_perfil(features, acoes, metadados, *, robusto=False):
+def criar_preprocessador_por_perfil(features, acoes, metadados, *, robusto=False, limitar_colunas=()):
     grupos = defaultdict(list)
     for coluna, acao in acoes.items():
         if robusto and acao in ("media", "mediana"):
             acao = "knn_iqr"
+        elif acao in ("media", "mediana") and coluna in limitar_colunas:
+            acao = f"{acao}_iqr"
         grupos[acao].append(coluna)
 
     transformadores = []
-    for estrategia in ("media", "mediana", "knn_iqr"):
+    numeros = ("media", "mediana", "knn_iqr", "media_iqr", "mediana_iqr")
+    for estrategia in numeros:
         if grupos[estrategia]:
-            numerico = (RobustNumericImputer() if estrategia == "knn_iqr"
-                        else criar_tratamento_numerico(imputacao=estrategia))
+            imputacao, _, extremos = estrategia.partition("_")
+            numerico = (RobustNumericImputer() if estrategia == "knn_iqr" else
+                        criar_tratamento_numerico(imputacao=imputacao, limitar_extremos=bool(extremos)))
             transformadores.append((estrategia, numerico, grupos[estrategia]))
 
     for estrategia in ("moda", "Missing"):

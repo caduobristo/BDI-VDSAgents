@@ -14,7 +14,7 @@ from environment.ds_environment import DataScienceEnv
 from tools.comparar_preparos import comparar_imputacoes
 from tools.exploration import validar_metadados
 from tools.modeling import avaliar_modelos
-from tools.preprocessing import criar_preprocessador_por_perfil, criar_tratamento_numerico
+from tools.preprocessing import ModaComMissing, criar_preprocessador_por_perfil, criar_tratamento_numerico
 
 
 class ExploreAgentTest(unittest.TestCase):
@@ -86,6 +86,23 @@ class ExploreAgentTest(unittest.TestCase):
         escala = criar_tratamento_numerico(padronizar=True).fit(treino).transform(validacao)
         self.assertAlmostEqual(escala.loc[10, "valor"], (100 - 2.5) / treino["valor"].std(ddof=0))
         self.assertTrue(pd.isna(escala.loc[11, "valor"]))
+
+    def test_tratamento_direcionado_preserva_as_demais_colunas(self):
+        treino = pd.DataFrame({"alvo_do_diagnostico": [0, 1, 2, 3, 4, 5], "outra": [0, 1, 2, 3, 4, 5]})
+        validacao = pd.DataFrame({"alvo_do_diagnostico": [100], "outra": [100]})
+        acoes = {"alvo_do_diagnostico": "media", "outra": "media"}
+        preparo = criar_preprocessador_por_perfil(treino, acoes, {}, limitar_colunas=("alvo_do_diagnostico",))
+        valores = clone(preparo).fit(treino).transform(validacao)
+        self.assertEqual(valores.loc[0, "alvo_do_diagnostico"], 7.5)
+        self.assertEqual(valores.loc[0, "outra"], 100)
+
+    def test_moda_preserva_missing_em_reamostragem_sem_categorias_observadas(self):
+        dados = pd.DataFrame({"vazia": [None, None, None], "observada": ["A", None, "A"]})
+        preparo = criar_preprocessador_por_perfil(dados, {"vazia": "Missing", "observada": "Missing"}, {})
+        preparo.set_params(Missing__simpleimputer=ModaComMissing())
+        transformados = preparo.fit_transform(dados)
+        self.assertEqual(list(transformados["vazia_Missing"]), [1, 1, 1])
+        self.assertEqual(list(transformados["observada_A"]), [1, 1, 1])
 
     def test_comparacao_mantem_modelo_particao_e_codificacao(self):
         env = DataScienceEnv("TesteComparacaoPreparo", alvo="SalePrice", tarefa="regressao", semente=13)

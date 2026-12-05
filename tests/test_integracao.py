@@ -41,15 +41,62 @@ class FluxoAgentesTest(unittest.TestCase):
         self.verificar_entrega(resultado)
         self.assertIn("750 linhas de treino e 250 de validação", resultado.stdout)
         self.assertEqual(resultado.stdout.count("Ativando Plano B"), 1)
+        self.assertIn("diagnostico_preparo(extremo_residual)", resultado.stdout)
+        self.assertIn("S_limpeza=", resultado.stdout)
         self.assertLess(resultado.stdout.index("Ativando Plano B"), resultado.stdout.index("Iniciando treinamento"))
 
     def test_reprovacao_das_duas_tentativas(self):
-        resultado = self.executar("--tamanho-amostra", "1000", "--limiar-estabilidade", "1")
+        with TemporaryDirectory() as temp:
+            pasta = Path(temp)
+            resultado = self.executar("--tamanho-amostra", "1000", "--limiar-estabilidade", "1",
+                                      "--avaliacao-externa", "--saida-externa", temp,
+                                      "--teste-externo", str(pasta / "teste_inexistente.csv"),
+                                      "--rotulos-externos", str(pasta / "inexistentes.csv"))
+            arquivo, = pasta.glob("*/relatorio.json")
+            relatorio = json.loads(arquivo.read_text(encoding="utf8"))
+            self.assertFalse(arquivo.with_name("predicoes.csv").exists())
+        primeira, segunda = relatorio["historico_preparo"]
+        self.assertEqual(primeira["diagnostico_emitido"]["codigo"], "estabilidade_amostragem_baixa")
+        self.assertEqual(primeira["diagnostico_emitido"], segunda["diagnostico_origem"])
+        self.assertEqual(segunda["plano"], "plano_reduzir_variavel_instavel")
+        self.assertEqual(segunda["motivo_encerramento"], "limite de tentativas atingido")
+        self.assertFalse(any(t["modelagem_autorizada"] for t in relatorio["historico_preparo"]))
+        self.assertEqual(relatorio["historico_modelagem"], [])
         self.assertEqual(resultado.returncode, 1, resultado.stdout + resultado.stderr)
         self.assertIn("Pré-processamento reprovado", resultado.stderr)
         self.assertEqual(resultado.stdout.count("REJEITADO."), 2)
         self.assertNotIn("Iniciando treinamento", resultado.stdout)
         self.assertNotIn("Status da Certificação PCS:", resultado.stdout)
+        self.assertNotIn("Lendo rótulos", resultado.stdout)
+
+    def test_uma_variavel_reprova_sem_autocorrelacao(self):
+        with TemporaryDirectory() as temp:
+            csv = Path(temp) / "treino.csv"
+            csv.write_text("x,y\n" + "\n".join(f"{i},{i % 2}" for i in range(40)), encoding="utf8")
+            resultado = self.executar("--dataset", str(csv), "--alvo", "y", "--limiar-estabilidade", "0")
+        self.assertEqual(resultado.returncode, 1, resultado.stdout + resultado.stderr)
+        self.assertIn("S_dados=None (sem_estatisticas_comparaveis)", resultado.stdout)
+        self.assertIn("sem plano aplicável", resultado.stderr)
+        self.assertNotIn("Autorização para modelagem concedida", resultado.stdout)
+
+    def test_ablacao_preserva_auditoria_e_encerra_na_primeira_reprovacao(self):
+        casos = (
+            ("--simular-falhas", "Pré-processamento reprovado", "Ativando Plano B"),
+            ("--limiar-estabilidade-modelo", "Modelagem reprovada", "Troca de plano:"),
+        )
+        for opcao, erro, troca in casos:
+            with self.subTest(opcao=opcao), TemporaryDirectory() as temp:
+                args = (opcao,) if opcao == "--simular-falhas" else (opcao, "1")
+                resultado = self.executar("--tamanho-amostra", "1000", *args, "--sem-replanejamento",
+                                          "--avaliacao-externa", "--saida-externa", temp)
+                self.assertEqual(resultado.returncode, 1, resultado.stdout + resultado.stderr)
+                self.assertIn(erro, resultado.stderr)
+                self.assertNotIn(troca, resultado.stdout)
+                arquivo, = Path(temp).glob("*/relatorio.json")
+                relatorio = json.loads(arquivo.read_text(encoding="utf8"))
+                self.assertEqual(len(relatorio["historico_preparo"]), 1)
+                self.assertEqual(len(relatorio["historico_modelagem"]), int(opcao != "--simular-falhas"))
+                self.assertIsNone(relatorio["metricas_externas"])
 
     def test_datasets_personalizados(self):
         casos = [
@@ -83,6 +130,11 @@ class FluxoAgentesTest(unittest.TestCase):
             com, sem = relatorios
             self.assertEqual(Path(com["metadados"]["arquivo"]), Path("data/ames_houses/metadados.json"))
             self.assertEqual(com["metadados"]["colunas"]["Alley"]["ausencia"], "informativa")
+            historia_ames = com["historico_preparo"][0]["estabilidade"]
+            self.assertIn("moda_em_ausencias_informativas", historia_ames["contrastes"])
+            self.assertEqual(historia_ames["limpeza"]["status"], "medido")
+            self.assertNotIn("moda_em_ausencias_informativas",
+                             sem["historico_preparo"][0]["estabilidade"]["contrastes"])
             self.assertIsNone(sem["metadados"])
             self.assertEqual(com["linhas_teste_externo"], sem["linhas_teste_externo"])
 

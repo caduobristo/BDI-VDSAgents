@@ -100,14 +100,17 @@ def avaliar_externamente(arquivo_treino, preprocessador, certificado, *, candida
         "alvo": alvo,
         "alvo_externo": alvo_externo,
         "modelo": nome,
+        "configuracao_execucao": certificado.get("configuracao_execucao"),
+        "historico_preparo": certificado.get("historico_preparo", []),
+        "motivo_reprovacao_preparo": certificado.get("motivo_reprovacao_preparo"),
         "historico_modelagem": certificado["historico_modelagem"],
-        "replanejamentos": len(certificado["historico_modelagem"]) - 1,
+        "replanejamentos": max(0, len(certificado["historico_modelagem"]) - 1),
         "selecao_interna": {
-            "plano": certificado["auditoria"]["plano"],
+            "plano": certificado.get("auditoria", {}).get("plano"),
             "criterio": "acuracia" if criterio == "accuracy" else criterio,
-            "valor": certificado["predictability"].get(criterio),
-            "pontuacoes_por_modelo": certificado["validation_scores"],
-            "acuracia": certificado["predictability"].get("accuracy"),
+            "valor": certificado.get("predictability", {}).get(criterio),
+            "pontuacoes_por_modelo": certificado.get("validation_scores", {}),
+            "acuracia": certificado.get("predictability", {}).get("accuracy"),
             "status_pcs": certificado["status"],
             "linhas_treino": n_treino_interno,
             "linhas_validacao": n_validacao,
@@ -142,5 +145,5 @@ def avaliar_externamente(arquivo_treino, preprocessador, certificado, *, candida
     (pasta / "relatorio.json").write_text(
         json.dumps(relatorio, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )
-    print(f"Histórico de modelagem gravado em {pasta / 'relatorio.json'}.")
+    print(f"Histórico de auditoria gravado em {pasta / 'relatorio.json'}.")
     return relatorio

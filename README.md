@@ -97,8 +97,7 @@ moda nas categóricas por padrão. A mediana é escolhida a partir de 15% de val
 indisponíveis, ou quando há valores a imputar e ao menos 5% dos valores observados
 ficam fora de `Q1 − 1,5 × IQR` a `Q3 + 1,5 × IQR`, com IQR positivo.
 O plano exclui entradas sem variação útil, preservando uma entrada se todas forem
-constantes ou vazias. A primeira reprovação do PCS aciona a contingência,
-com imputação por vizinhos e limitação de extremos nas numéricas com IQR positivo.
+constantes ou vazias para a auditoria do PCS.
 
 Possíveis IDs são sinalizados por unicidade de pelo menos 98%, com no mínimo dez
 valores presentes e até 5% sem valor. Para inteiros, a ocupação do intervalo deve
@@ -128,11 +127,10 @@ previsão futura, a divisão e as perturbações precisam respeitar o tempo. [Fo
 ### Contrato entre os agentes
 
 O ambiente separa os dados em 75% para treino e 25% para validação interna,
-com a semente de `--semente` (padrão 42) e estratificação pelo alvo em classificação. Ambos os planos de
-limpeza usam o mesmo treino. Os dados simulados de contingência, o ajuste
-da imputação e da codificação, a auditoria da limpeza e as três amostras
-bootstrap usam apenas essa partição. Na modelagem, o ambiente aplica o
-pré-processamento aprovado à validação e avalia todos os modelos nas mesmas linhas.
+com a semente de `--semente` (padrão 42) e estratificação pelo alvo em classificação.
+Os planos, a simulação, os ajustes do preparo e a auditoria usam apenas o treino interno.
+Na modelagem, o ambiente aplica o preparo aprovado à validação e avalia todos os
+modelos nas mesmas linhas. Os bootstraps de predição partem da matriz aprovada.
 
 Os dados tabulares ficam no ambiente compartilhado. Os agentes trocam metas,
 decisões e metadados pelas mensagens abaixo.
@@ -140,23 +138,73 @@ decisões e metadados pelas mensagens abaixo.
 | Origem → destino             | Mensagem                                                       | Conteúdo e efeito                                                                                                                                                                                 |
 | ----------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Explore → PCS                | `auditar_dados_pre_processados`                              | A tentativa, a estratégia, as dimensões e o resultado das validações (`attempt`, `strategy`, `shape`, `tests_passed`, `report`) seguem para auditoria.                               |
-| PCS → Explore                | `adotar_plano_alternativo`                                   | O motivo da primeira reprovação aciona o Plano B.                                                                                                                                                |
-| PCS → Explore e Model        | `pre_processamento_reprovado`                                | Uma segunda reprovação encerra a execução antes do treino.                                                                                                                                     |
+| PCS → Explore                | `adotar_plano_alternativo`                                   | O diagnóstico tipado vira a crença `diagnostico_preparo(codigo)` e aciona um plano compatível. |
+| PCS → Explore e Model        | `pre_processamento_reprovado`                                | Encerra a execução antes do treino quando falta um plano aplicável, o orçamento acaba ou o replanejamento está desativado. |
 | PCS → Explore / PCS → Model | `estabilidade_pcs_aprovada` / `autorizacao_para_modelagem` | O Explore pode liberar as features e o Model recebe autorização para treinar.                                                                                                                    |
 | Explore → Model              | `matriz_features_aprovadas`                                  | Identifica as features, o alvo, a tarefa e as dimensões. O Model aguarda essa mensagem e a autorização do PCS.                                                                                  |
 | Model → PCS / PCS → Model   | `auditar_predicoes_modelos` / `certificacao_pcs_emitida`   | O Model envia as métricas, a estabilidade e o tempo de treino de cada candidato. O PCS devolve a lista de aprovados, e o Model escolhe entre eles por utilidade.                                                                             |
 | PCS → Model                  | `replanejar_modelagem`                                       | A reprovação de todos os candidatos aciona outro plano quando o ModelAgent informa que há um disponível para a causa. A mensagem inclui a causa principal e os motivos e causas por candidato. |
 | Model → PCS                  | `modelagem_falhou`                                           | Uma exceção no treino encerra os dois agentes. O programa sai com código 1 e informa o plano e o erro.                                                                                           |
 
-O PCS verifica o relatório de limpeza antes de avaliar as três amostras
-bootstrap. A estabilidade é 1 menos a metade da diferença absoluta média entre
-as matrizes de correlação. O limiar padrão é 0,75.
+### Auditoria do preparo e replanejamento
+
+O PCS verifica a integridade antes de medir a estabilidade. Ele usa três
+reamostragens com reposição de 85% do treino interno, com sementes `s`, `s + 17`
+e `s + 34` módulo `2³²`. Em classificação, uma classe ausente no bootstrap recebe
+um registro do treino. As ações por coluna são fixadas pelo perfil inicial e pelo
+plano em auditoria. Cada reamostragem reajusta imputação e codificação. O plano
+aprovado para a modelagem é ajustado no treino interno completo.
+
+- `S_dados` compara pares de reamostragens com o preparo em auditoria.
+- `S_limpeza` compara esse preparo com um alternativo nas mesmas linhas. Nas
+  colunas numéricas com valores indisponíveis no treino, o contraste troca média
+  por mediana ou mediana por média, mantendo os limites por IQR aplicados pelo
+  plano. Para categorias com ausência informativa, o contraste troca `Missing`
+  por moda com o mesmo vocabulário de codificação. A moda recorre a `Missing`
+  quando a reamostragem contém apenas ausentes naquela coluna. O relatório
+  registra as colunas e as substituições. Sem contraste aplicável, o escore fica
+  `null` com status `nao_aplicavel`.
+
+Cada escore é `1 − média(|rᵢ − rⱼ|) / 2`, ponderando igualmente todas as diferenças
+finitas em todas as comparações da dimensão. O alinhamento usa os nomes das
+variáveis preparadas em comum. Entram apenas correlações de Pearson entre
+variáveis distintas, contadas uma vez por comparação e com ao menos três
+observações. Colunas ausentes deixam de compor o alinhamento, e correlações
+indefinidas ficam fora do cálculo. Se qualquer comparação prevista tiver zero
+pares finitos, a dimensão fica indisponível e o PCS reprova o preparo. Uma única
+variável não produz escore.
+
+O escore do preparo é o mínimo das dimensões aplicáveis. O corte padrão é `0,95`
+nas duas dimensões e pode ser alterado com `--limiar-estabilidade`. O corte foi
+selecionado no desenvolvimento interno com amostras de Bank Churn, Ames Houses e
+Seoul Bike e dois casos sintéticos de sensibilidade. As reamostragens são
+individuais e assumem que as linhas podem ser reamostradas sem respeitar grupo ou
+tempo. O corte e a cobertura dos contrastes ainda exigem avaliação confirmatória.
+
+O PCS emite etapa, código, evidência, limiar e alvo para cada reprovação. O
+Explore dispõe de uma tentativa adicional. Um extremo residual na simulação
+aciona a limitação por IQR só na coluna apontada e preserva sua imputação.
+Um ausente residual em uma coluna numérica aciona a troca de média para mediana
+ou de mediana para média. Se a limpeza for instável e o diagnóstico apontar
+uma numérica imputada com IQR positivo e extremos observados, o Explore
+limita esses valores e mede novamente o contraste. Nos demais casos, a
+instabilidade pode acionar a retirada da variável com maior desvio entre as
+elegíveis, desde que restem duas com variação. O desvio é uma evidência de sensibilidade na auditoria. O relatório
+registra a mudança aplicada na tentativa seguinte. Falhas de integridade sem
+plano aplicável e comparações indisponíveis encerram a etapa.
+
+Com `--avaliacao-externa`, o `relatorio.json` registra `historico_preparo` nos
+casos aprovados e reprovados. Cada tentativa inclui equação, sementes, cobertura,
+escores, limiares, número e tempo de ajustes, diagnóstico, mensagem, plano e
+desfecho. Se o PCS reprovar o preparo, o relatório tem histórico de modelagem
+vazio e a execução sai com código 1 antes de acessar os CSVs externos.
 
 ### Onde alterar cada agente
 
 - **ExploreAgent** em [agents/explore_agent.py](agents/explore_agent.py).
   Ajuste as regras em `decidir_preparo`. `PREPARO_PADRAO` e `PREPARO_CONTINGENCIA`
-  também aceitam uma estratégia com um construtor próprio. A função de
+  também aceitam uma estratégia com um construtor próprio. Declare os contrastes
+  aplicáveis em `alternativas_preparo` ao personalizar o preparo. A função de
   construção recebe as variáveis do treino e retorna um transformador clonável
   pelo scikit-learn. O transformador recebe `X` e `y` no ajuste, funciona
   com `X` na transformação e retorna um DataFrame com índice preservado.
@@ -199,8 +247,8 @@ o primeiro cujo contexto é verdadeiro:
 | `modelos_regularizados` | reprovação por estabilidade, plano ainda não usado                   | Floresta com 100 árvores e folhas de pelo menos 20 linhas; `C=0.1` na logística ou `alpha=10` no Ridge |
 | `selecao_de_variaveis`  | qualquer reprovação, ao menos duas variáveis, plano ainda não usado | Metade das variáveis com maior estatística F no treino interno                                             |
 
-O PCS classifica cada reprovação como `previsibilidade`, `estabilidade` ou
-`computabilidade`. Ao replanejar, o PCS prioriza as causas com plano disponível
+O PCS emite um diagnóstico tipado por candidato e por falha em `previsibilidade`,
+`estabilidade` ou `computabilidade`. Ao replanejar, o PCS prioriza as causas com plano disponível
 na ordem computabilidade, estabilidade e previsibilidade. Se os planos aplicáveis
 se esgotarem, o relatório registra a causa de maior prioridade da reprovação.
 A modelagem tem no máximo três tentativas. A lista de variáveis do plano reduzido
@@ -225,18 +273,39 @@ imediata em vez de esperar o timeout.
 
 ### Verificação da integração
 
-O padrão usa os dados originais.
-Use `python main.py --tamanho-amostra 1000 --simular-falhas` para demonstrar a contingência de
-limpeza. O ambiente insere, em memória, valores ausentes e um valor extremo
-em uma variável numérica do treino interno. Os CSVs e as partições de
-validação e teste são preservados. Os bootstraps do PCS fazem parte da
-auditoria em ambos os modos.
-O parâmetro `--limiar-estabilidade` controla a auditoria de limpeza. Com o
-valor 1 e `--tamanho-amostra 1000` no exemplo de Bank Churn, as duas tentativas são reprovadas e o programa
-encerra com código 1 e o motivo informado pelo PCS.
+O padrão usa os dados originais. Para demonstrar os três caminhos em Bank Churn,
+execute os comandos abaixo. A simulação injeta ausentes e um extremo apenas no
+treino interno em memória, acionando a contingência pelo diagnóstico
+`extremo_residual`. O corte `1` força a reprovação por estabilidade de amostragem
+nas duas tentativas do terceiro comando, com saída 1 antes da modelagem.
+
+```powershell
+python main.py --tamanho-amostra 1000
+python main.py --tamanho-amostra 1000 --simular-falhas
+python main.py --tamanho-amostra 1000 --limiar-estabilidade 1
+```
 
 Execute `python -m unittest discover -s tests -v` para verificar as partições,
-a aprovação direta, a recuperação pelo Plano B e o encerramento por reprovação.
+a aprovação direta, os planos por diagnóstico e o encerramento por reprovação.
+[Resultados da integração PCS](docs/VerificacaoDoPCS.md)
+
+### Ablação pareada para o artigo
+
+Pré-registre as bases e versões dos CSVs, a configuração de metadados, o alvo,
+as exclusões, as partições, a lista fixa de sementes, os limiares e os orçamentos.
+Para cada combinação de base e semente, execute `main.py --avaliacao-externa`
+com a configuração definida e repita o mesmo comando com `--sem-replanejamento`.
+Use destinos de saída separados. Nas duas condições, mantenha o preparo inicial,
+os candidatos iniciais e a auditoria PCS. Na segunda, a primeira reprovação de
+preparo ou de todos os candidatos encerra o fluxo. Cada troca de plano conta
+dentro da execução. Complete a lista pareada de sementes nas duas condições.
+
+Compare validade, motivos de falha, estabilidade de preparo e de predição,
+custos por etapa e por execução e métrica externa nos pares com predições
+válidas em ambos os lados. Reporte também as execuções resgatadas pelo
+replanejamento e as falhas de cada condição. Registre VS, NPS, ANPS e CS
+conforme o protocolo do benchmark. Use dados independentes para confirmação
+quando resultados externos tiverem influenciado o desenvolvimento.
 
 ### Avaliação externa nas três bases
 

@@ -11,7 +11,7 @@ from agents.explore_agent import ExploreAgent
 from agents.model_agent import ModelAgent
 from environment.ds_environment import DataScienceEnv
 from tools.modeling import METRICAS_SELECAO, avaliar_modelos
-from tools.preprocessing import criar_preprocessador_por_perfil
+from tools.preprocessing import ModaComMissing, criar_preprocessador_por_perfil
 
 
 def comparar_imputacoes(env, nome_modelo):
@@ -31,8 +31,7 @@ def comparar_imputacoes(env, nome_modelo):
 
     explicita = criar_preprocessador_por_perfil(treino, acoes, metadados)
     # O mesmo vocabulário mantém a codificação fixa nas duas condições.
-    moda = clone(explicita).set_params(Missing__simpleimputer__strategy="most_frequent",
-                                      Missing__simpleimputer__fill_value=None)
+    moda = clone(explicita).set_params(Missing__simpleimputer=ModaComMissing())
     rodadas = {}
     for estrategia, preparo in (("moda", moda), ("Missing", explicita)):
         inicio = perf_counter()

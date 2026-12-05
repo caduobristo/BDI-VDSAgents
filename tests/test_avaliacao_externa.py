@@ -181,10 +181,12 @@ class AvaliacaoExternaTest(unittest.TestCase):
             dados = pd.DataFrame({
                 "codigo": [f"{i:04d}" for i in range(120)],
                 "sinal": list(range(60)) * 2,
+                "sinal_auxiliar": [i % 60 + i % 3 for i in range(120)],
                 "classe": ["negativo"] * 30 + ["positivo"] * 30 + ["negativo"] * 30 + ["positivo"] * 30,
             })
             treino, teste = dados.iloc[:90], dados.iloc[90:].copy()
             teste.loc[:, "sinal"] = range(15, 45)
+            teste.loc[:, "sinal_auxiliar"] = [i + i % 3 for i in range(15, 45)]
             teste.loc[:, "classe"] = ["negativo"] * 15 + ["positivo"] * 15
             treino.to_csv(pasta / "origem.csv", sep=";", index=False)
             teste.drop(columns="classe").to_csv(pasta / "reservado.csv", sep=";", index=False)
