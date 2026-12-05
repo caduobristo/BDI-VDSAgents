@@ -64,12 +64,13 @@ def validar_saida(arquivo):
     return nps
 
 
-def executar_tentativa(base, parametros, pasta, timeout, semente=42):
+def executar_tentativa(base, parametros, pasta, timeout, semente=42, *, usar_metadados=False):
     pasta.mkdir(parents=True)
     comando = [sys.executable, "-X", "utf8", "-u", "main.py"]
     if parametros:
         comando.extend(("--dataset", f"data/{base}/train.csv", *parametros))
     comando.extend(("--avaliacao-externa", "--saida-externa", str(pasta), "--semente", str(semente)))
+    comando.append("--metadados" if usar_metadados else "--sem-metadados")
     log = pasta / "terminal.log"
     inicio = perf_counter()
     codigo, motivo = None, None
@@ -102,13 +103,13 @@ def executar_tentativa(base, parametros, pasta, timeout, semente=42):
     }
 
 
-def executar_benchmark(destino, max_tentativas, timeout):
+def executar_benchmark(destino, max_tentativas, timeout, *, usar_metadados=False):
     destino.mkdir(parents=True, exist_ok=True)
     pasta = Path(mkdtemp(prefix="benchmark-9-", dir=destino.resolve()))
     arquivo = pasta / "resumo.json"
     resumo = {
         "meta_validas_por_base": META_VALIDAS, "max_tentativas_por_base": max_tentativas,
-        "timeout_segundos": timeout, "bases": {},
+        "timeout_segundos": timeout, "usar_metadados": usar_metadados, "bases": {},
     }
     print(f"Relatório do benchmark: {arquivo}", flush=True)
     for base, parametros in BASES.items():
@@ -116,7 +117,7 @@ def executar_benchmark(destino, max_tentativas, timeout):
         for numero in range(1, max_tentativas + 1):
             # Cada tentativa usa outra semente; a primeira repete o padrão 42.
             tentativa = executar_tentativa(base, parametros, pasta / base / f"{numero:02d}", timeout,
-                                           semente=41 + numero)
+                                           semente=41 + numero, usar_metadados=usar_metadados)
             tentativas.append(tentativa)
             resultado = resumir_base(tentativas)
             resumo["bases"][base] = resultado
@@ -144,9 +145,15 @@ if __name__ == "__main__":
     parser.add_argument("--timeout", type=float, default=180, help="Tempo limite por execução, em segundos. Padrão: 180.")
     parser.add_argument("--saida", type=Path, default=RAIZ / "resultados/avaliacao-externa",
                         help="Diretório onde será criada a pasta do benchmark.")
+    grupo_metadados = parser.add_mutually_exclusive_group()
+    grupo_metadados.add_argument("--metadados", dest="usar_metadados", action="store_true",
+                                 help="Lê o metadados.json de cada base.")
+    grupo_metadados.add_argument("--sem-metadados", dest="usar_metadados", action="store_false",
+                                 help="Executa sem os JSONs de metadados (padrão).")
+    parser.set_defaults(usar_metadados=False)
     args = parser.parse_args()
     if args.max_tentativas < META_VALIDAS:
         parser.error(f"--max-tentativas deve ser pelo menos {META_VALIDAS}.")
     if not isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout deve ser positivo e finito.")
-    executar_benchmark(args.saida, args.max_tentativas, args.timeout)
+    executar_benchmark(args.saida, args.max_tentativas, args.timeout, usar_metadados=args.usar_metadados)

@@ -1,0 +1,7 @@
+{
+  "id": {"papel": "identificador"},
+  "CustomerId": {"papel": "identificador"},
+  "Surname": {"papel": "ignorar"},
+  "HasCrCard": {"tipo": "categorica"},
+  "IsActiveMember": {"tipo": "categorica"}
+}

@@ -1,0 +1,7 @@
+{
+  "ID": {"papel": "identificador"},
+  "Hour": {"tipo": "numerica"},
+  "Seasons": {"tipo": "categorica"},
+  "Holiday": {"tipo": "categorica", "ausencia": "desconhecida"},
+  "Functioning Day": {"tipo": "categorica", "ausencia": "desconhecida"}
+}

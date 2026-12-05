@@ -1,0 +1,13 @@
+{
+  "id": {"papel": "identificador"},
+  "age": {"tipo": "categorica"},
+  "time": {"tipo": "categorica"},
+  "expiration": {"tipo": "categorica"},
+  "income": {"tipo": "categorica"},
+  "car": {"tipo": "categorica", "ausencia": "desconhecida"},
+  "Bar": {"tipo": "categorica", "ausencia": "desconhecida"},
+  "CoffeeHouse": {"tipo": "categorica", "ausencia": "desconhecida"},
+  "CarryAway": {"tipo": "categorica", "ausencia": "desconhecida"},
+  "RestaurantLessThan20": {"tipo": "categorica", "ausencia": "desconhecida"},
+  "Restaurant20To50": {"tipo": "categorica", "ausencia": "desconhecida"}
+}

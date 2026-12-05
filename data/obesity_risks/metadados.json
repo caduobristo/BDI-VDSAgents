@@ -1,0 +1,7 @@
+{
+  "id": {"papel": "identificador"},
+  "FAVC": {"tipo": "categorica"},
+  "CAEC": {"tipo": "categorica"},
+  "CALC": {"tipo": "categorica"},
+  "MTRANS": {"tipo": "categorica"}
+}

@@ -1,0 +1,8 @@
+{
+  "PassengerId": {"papel": "identificador"},
+  "Pclass": {"tipo": "categorica"},
+  "Name": {"papel": "ignorar"},
+  "Ticket": {"tipo": "categorica"},
+  "Cabin": {"tipo": "categorica", "ausencia": "desconhecida"},
+  "Embarked": {"tipo": "categorica", "ausencia": "desconhecida"}
+}

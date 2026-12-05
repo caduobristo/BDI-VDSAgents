@@ -1,0 +1,6 @@
+{
+  "id": {"papel": "identificador"},
+  "workclass": {"tipo": "categorica", "ausencia": "desconhecida"},
+  "occupation": {"tipo": "categorica", "ausencia": "desconhecida"},
+  "native_country": {"tipo": "categorica", "ausencia": "desconhecida"}
+}

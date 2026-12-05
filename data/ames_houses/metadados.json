@@ -1,0 +1,12 @@
+{
+  "Order": {"papel": "identificador"},
+  "Alley": {"tipo": "categorica", "ausencia": "informativa"},
+  "Bsmt Qual": {"tipo": "categorica", "ausencia": "informativa"},
+  "Bsmt Cond": {"tipo": "categorica", "ausencia": "informativa"},
+  "BsmtFin Type 1": {"tipo": "categorica", "ausencia": "informativa"},
+  "Fireplace Qu": {"tipo": "categorica", "ausencia": "informativa"},
+  "Garage Type": {"tipo": "categorica", "ausencia": "informativa"},
+  "Pool QC": {"tipo": "categorica", "ausencia": "informativa"},
+  "Fence": {"tipo": "categorica", "ausencia": "informativa"},
+  "Misc Feature": {"tipo": "categorica", "ausencia": "informativa"}
+}

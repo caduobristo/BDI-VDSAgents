@@ -1,0 +1,6 @@
+{
+  "id": {"papel": "identificador"},
+  "subject#": {"papel": "identificador"},
+  "total_UPDRS": {"papel": "ignorar"},
+  "sex": {"tipo": "categorica"}
+}

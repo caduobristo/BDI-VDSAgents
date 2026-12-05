@@ -1,14 +1,20 @@
 """Ambiente de execução para tarefas de ciência de dados e princípios PCS."""
-from itertools import combinations
-from typing import Any, Dict, List, Optional, Tuple
+from time import perf_counter
+from typing import Any, Dict, List, Optional
 from maspy import Environment
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.model_selection import train_test_split
 
+from tools.exploration import validar_metadados
+from tools.estabilidade_preparo import medir_perturbacoes
 from tools.modeling import METRICAS_SELECAO, avaliar_modelos
 from tools.unit_test import run_data_cleaning_tests
+
+
+BOOTSTRAPS_PREPARO = 3
+FRACAO_BOOTSTRAP = 0.85
 
 
 class DataScienceEnv(Environment):
@@ -38,8 +44,10 @@ class DataScienceEnv(Environment):
         self.metrica_principal = METRICAS_SELECAO[tarefa][0]
         self.identifier_columns = ignorar
         self._colunas_ignoradas: List[str] = []
+        self.metadados = {}
         self._linhas_originais: Optional[pd.DataFrame] = None
         self._coluna_simulada: Optional[str] = None
+        self.preparos_auditoria = None
 
     def carregar_dataset(
         self,
@@ -48,6 +56,7 @@ class DataScienceEnv(Environment):
         sample_size: int = 0,
         separador: str = ",",
         metrica: Optional[str] = None,
+        metadados: Optional[dict] = None,
     ) -> Dict[str, Any]:
         """Carrega e armazena os dados brutos no ambiente."""
         if sample_size < 0:
@@ -68,6 +77,10 @@ class DataScienceEnv(Environment):
         ]
         if alvo in ignoradas or set(ignoradas) - set(df.columns):
             raise ValueError("As colunas a ignorar devem existir no CSV e ser diferentes do alvo.")
+        metadados = {} if metadados is None else metadados
+        validar_metadados(metadados, df.columns, alvo)
+        ignoradas.extend(col for col, regra in metadados.items()
+                         if regra.get("papel", "variavel") != "variavel" and col not in ignoradas)
         if len(set(df.columns) - {alvo, *ignoradas}) == 0:
             raise ValueError("O CSV precisa de pelo menos uma coluna de entrada.")
         df = df.drop_duplicates()
@@ -103,6 +116,7 @@ class DataScienceEnv(Environment):
         self._coluna_simulada = coluna_simulada
         self.metrica_principal = metrica
         self._colunas_ignoradas = ignoradas
+        self.metadados = metadados
         self.processed_data = None
         self.preprocessador = None
         self.colunas_entrada = []
@@ -110,6 +124,7 @@ class DataScienceEnv(Environment):
         self.variaveis_selecionadas = None
         self.perturbed_datasets = []
         self.attempt_counter = 0
+        self.preparos_auditoria = None
         cols_with_nulls = null_counts[null_counts > 0].to_dict()
 
         return {
@@ -152,31 +167,39 @@ class DataScienceEnv(Environment):
             [np.inf, -np.inf], np.nan
         )
 
-    def aplicar_preparo(self, agt: str, estrategia: str, construir) -> Dict[str, Any]:
+    def obter_dados_exploracao(self, agt: str):
+        if self.raw_data is None:
+            raise ValueError("Carregue o dataset antes de executar a exploração.")
+        return (self._features(self.raw_data), self.raw_data[self.target_column], self.tarefa,
+                self.metadados, self._colunas_ignoradas)
+
+    def aplicar_preparo(self, agt: str, estrategia: str, construir, alternativas=None) -> Dict[str, Any]:
         if self.raw_data is None:
             raise ValueError("Carregue o dataset antes de executar a limpeza.")
 
+        inicio = perf_counter()
         features = self._features(self.raw_data)
         self.perturbed_datasets = []
         self.attempt_counter += 1
         self.preprocessador = None
         self.processed_data = None
+        self.preparos_auditoria = (estrategia, construir, alternativas or {})
         self.colunas_entrada = []
         self.candidatos_avaliados = {}
         self.variaveis_selecionadas = None
         try:
-            preprocessador = construir(features)
-            df = preprocessador.fit_transform(features, self.raw_data[self.target_column])
-            if not isinstance(df, pd.DataFrame) or not df.index.equals(features.index) or df.shape[1] == 0:
-                raise ValueError("O preparo deve devolver um DataFrame com variáveis e preservar o índice do treino.")
+            preprocessador, df = self._ajustar_preparo(construir, features, self.raw_data[self.target_column])
+            ausentes = {col: int(n) for col, n in df.isna().sum().items() if n}
             df = df.copy()
             df.insert(len(df.columns), self.target_column, self.raw_data[self.target_column])
-        except (ValueError, TypeError) as erro:
+        except Exception as erro:
             return {
                 "attempt": self.attempt_counter,
                 "strategy": estrategia,
                 "tests_passed": False,
-                "report": f"Falha no pré-processamento: {erro}",
+                "report": f"Falha no pré-processamento: {type(erro).__name__}: {erro}",
+                "testes_falhos": [], "ausentes": {},
+                "tempo_preparo_segundos": perf_counter() - inicio,
             }
         test_results = run_data_cleaning_tests(
             df,
@@ -193,56 +216,78 @@ class DataScienceEnv(Environment):
             "shape": df.shape,
             "tests_passed": test_results["all_passed"],
             "report": test_results["report"],
+            "testes_falhos": [t["name"] for t in test_results["tests"] if not t["passed"]],
+            "ausentes": ausentes,
+            "tempo_preparo_segundos": perf_counter() - inicio,
         }
+
+    @staticmethod
+    def _ajustar_preparo(construir, features, alvo):
+        preprocessador = construir(features)
+        df = preprocessador.fit_transform(features, alvo)
+        if not isinstance(df, pd.DataFrame) or not df.index.equals(features.index) or df.shape[1] == 0:
+            raise ValueError("O preparo deve devolver um DataFrame com variáveis e preservar o índice do treino.")
+        if df.columns.has_duplicates or alvo.name in df.columns:
+            raise ValueError("As variáveis preparadas devem ter nomes únicos e distintos do alvo.")
+        if not df.select_dtypes(exclude=["number", "bool"]).empty:
+            raise ValueError("O preparo deve devolver apenas variáveis numéricas ou booleanas.")
+        if np.isinf(df.to_numpy(dtype=float, na_value=np.nan)).any():
+            raise ValueError("O preparo devolveu valores infinitos.")
+        return preprocessador, df
+
+    def _amostras_bootstrap(self, dados, k, proporcao):
+        n = max(2, int(len(dados) * proporcao))
+        for i in range(k):
+            semente = (self.semente + i * 17) % (2**32)
+            amostra = dados.sample(n=n, replace=True, random_state=semente)
+            if self.tarefa == "classificacao":
+                alvo = self.target_column
+                ausentes = dados.loc[~dados[alvo].isin(amostra[alvo])].drop_duplicates(subset=alvo)
+                amostra = pd.concat([amostra, ausentes])
+            yield semente, amostra
+
+    def medir_estabilidade_preparo(self, agt: str):
+        inicio = perf_counter()
+        estrategia, construir, alternativas = self.preparos_auditoria
+        amostras = list(self._amostras_bootstrap(self.raw_data, BOOTSTRAPS_PREPARO, FRACAO_BOOTSTRAP))
+
+        def preparar(construtor, amostra):
+            _, pronto = self._ajustar_preparo(construtor, self._features(amostra), amostra[self.target_column])
+            if pronto.isna().any().any():
+                raise ValueError("O preparo perturbado contém valores ausentes.")
+            return pronto
+
+        preparos = {estrategia: construir, **{nome: alt["construir"] for nome, alt in alternativas.items()}}
+        contrastes = {nome: alt["mudancas"] for nome, alt in alternativas.items()}
+        resultado = medir_perturbacoes(amostras, preparar, preparos, contrastes)
+        resultado["fracao_bootstrap"] = FRACAO_BOOTSTRAP
+        resultado["tempo_segundos"] = perf_counter() - inicio
+        return resultado
 
     def gerar_perturbacoes_bootstrap(
         self,
         agt: str,
-        k: int = 3,
-        sample_ratio: float = 0.85,
+        k: int = BOOTSTRAPS_PREPARO,
+        sample_ratio: float = FRACAO_BOOTSTRAP,
     ) -> List[Dict[str, Any]]:
         """Gera k amostras perturbadas via bootstrap para avaliação de estabilidade."""
         if self.processed_data is None:
             raise ValueError("Dados pré-processados não encontrados para perturbação.")
 
-        self.perturbed_datasets = []
-        n_samples = max(2, int(len(self.processed_data) * sample_ratio))
-
-        for i in range(k):
-            perturbed_df = self.processed_data.sample(
-                n=n_samples,
-                replace=True,
-                random_state=(self.semente + i * 17) % (2**32),
-            )
-            if self.tarefa == "classificacao":
-                alvo = self.target_column
-                ausentes = self.processed_data.loc[
-                    ~self.processed_data[alvo].isin(perturbed_df[alvo])
-                ].drop_duplicates(subset=alvo)
-                perturbed_df = pd.concat([perturbed_df, ausentes])
-            self.perturbed_datasets.append(perturbed_df)
-
+        self.perturbed_datasets = [d for _, d in self._amostras_bootstrap(self.processed_data, k, sample_ratio)]
         return [{"index": i + 1, "shape": d.shape} for i, d in enumerate(self.perturbed_datasets)]
 
-    def medir_estabilidade_limpeza(self, agt: str) -> Tuple[float, Optional[str]]:
-        """Mede a estabilidade da limpeza e relata problemas encontrados."""
-        if len(self.perturbed_datasets) < 2:
-            return 0.0, "A estabilidade exige ao menos duas perturbações."
-        numeric_cols = [c for c in self.processed_data.select_dtypes(include=[np.number]).columns if c != self.target_column]
-        if not numeric_cols:
-            return 0.0, "A estabilidade exige ao menos uma variável numérica após a codificação."
-        matrizes = [amostra[numeric_cols].corr().fillna(0).to_numpy() for amostra in self.perturbed_datasets]
-        corr_diffs = [np.mean(np.abs(a - b)) for a, b in combinations(matrizes, 2)]
-        # A diferença absoluta entre duas correlações varia de 0 a 2.
-        score = 1.0 - float(np.mean(corr_diffs)) / 2.0
-
+    def medir_extremo_simulado(self, agt: str):
         if self._coluna_simulada in self.processed_data.columns:
             valores = self.processed_data[self._coluna_simulada]
-            amplitude = valores.quantile(0.75) - valores.quantile(0.25)
-            if valores.max() > valores.quantile(0.99) + 3 * amplitude:
-                return score, f"Outlier em {self._coluna_simulada} após a limpeza."
+            return {"coluna": self._coluna_simulada, "maximo": float(valores.max()),
+                    "p99": float(valores.quantile(0.99)),
+                    "iqr": float(valores.quantile(0.75) - valores.quantile(0.25))}
+        return None
 
-        return score, None
+    def obter_variaveis_com_variacao(self, agt: str):
+        treino = self.processed_data.drop(columns=self.target_column)
+        return treino.columns[treino.nunique() > 1].tolist()
 
     def obter_matriz_features_aprovadas(self, agt: str) -> Dict[str, Any]:
         """Retorna metadados da matriz de features aprovada para o ModelAgent."""
