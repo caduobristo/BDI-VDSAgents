@@ -1,6 +1,7 @@
 """Verifica as decisões de preparo e o isolamento do perfil."""
 
 import unittest
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -142,6 +143,26 @@ class ExploreAgentTest(unittest.TestCase):
         self.assertEqual(transformado["item_Missing"].tolist(), [1, 0])
         reajuste = clone(preparo).fit_transform(pd.concat([treino, validacao]))
         self.assertTrue(reajuste.columns.equals(pronto.columns))
+
+    def test_codigos_categoricos_preservam_a_codificacao_entre_csvs(self):
+        treino = pd.read_csv(StringIO("codigo,rotulo\n1,A\n2,B\n,C\n1,D\n"))
+        teste = pd.read_csv(StringIO("codigo,rotulo\n1,A\n2,B\n3,C\n"))
+
+        for estrategia in ("moda", "Missing"):
+            with self.subTest(estrategia=estrategia):
+                preparo = criar_preprocessador_por_perfil(treino, {"codigo": estrategia}, {})
+                ajustado = preparo.fit_transform(treino)
+                externo = clone(preparo).fit(treino).transform(teste)
+                pd.testing.assert_frame_equal(ajustado.iloc[:2], externo.iloc[:2])
+                self.assertNotEqual(externo.iloc[0].tolist(), externo.iloc[1].tolist())
+
+    def test_codigos_textuais_preservam_zeros_e_pontos(self):
+        treino = pd.DataFrame({"codigo": ["01", "1", "1.0", None]})
+        preparo = criar_preprocessador_por_perfil(treino, {"codigo": "Missing"}, {})
+        codificado = preparo.fit_transform(treino)
+
+        self.assertEqual(codificado.columns.tolist(), ["codigo_01", "codigo_1", "codigo_1.0", "codigo_Missing"])
+        np.testing.assert_array_equal(codificado.to_numpy(), np.eye(4))
 
     def test_perfil_recebe_apenas_treino_interno(self):
         env = DataScienceEnv("TesteExploracao", alvo="Exited")

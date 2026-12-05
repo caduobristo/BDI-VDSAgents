@@ -34,6 +34,20 @@ def ler_datas(valores, formato):
     return pd.to_datetime(valores.astype("string"), format=formato, errors="coerce", utc=True)
 
 
+def categorias_como_texto(valores):
+    textos = valores.astype("string")
+    tipo = pd.api.types.infer_dtype(valores, skipna=True)
+    if tipo in {"floating", "mixed-integer-float", "mixed-integer", "mixed"}:
+        def codigo_inteiro(valor):
+            if isinstance(valor, (float, np.floating)) and np.isfinite(valor) and valor.is_integer():
+                return str(int(valor))
+            return None
+
+        inteiros = valores.map(codigo_inteiro)
+        textos = textos.where(inteiros.isna(), inteiros)
+    return textos
+
+
 def perfil_coluna(valores, regra):
     tipo = regra.get("tipo")
     if tipo is None:
@@ -46,7 +60,7 @@ def perfil_coluna(valores, regra):
     elif tipo == "data":
         observados = ler_datas(valores, regra["formato"])
     else:
-        observados = valores.astype("string")
+        observados = categorias_como_texto(valores)
 
     n = len(valores)
     presentes = observados.dropna()

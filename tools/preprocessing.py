@@ -9,7 +9,7 @@ from sklearn.impute import KNNImputer, SimpleImputer
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 
-from tools.exploration import ler_datas
+from tools.exploration import categorias_como_texto, ler_datas
 
 
 class LimitadorIQR(TransformerMixin, BaseEstimator):
@@ -105,7 +105,7 @@ def criar_tratamento_numerico(*, imputacao=None, limitar_extremos=False, padroni
 
 
 def normalizar_categoricas(dados):
-    return dados.astype("string").astype(object).where(dados.notna(), np.nan)
+    return dados.apply(categorias_como_texto).astype(object).where(dados.notna(), np.nan)
 
 
 def nomes_calendario(transformador, colunas):
@@ -142,7 +142,7 @@ def criar_preprocessador_por_perfil(features, acoes, metadados, *, robusto=False
         colunas = grupos[estrategia]
         if not colunas:
             continue
-        niveis = [set(features[coluna].dropna().astype("string")) for coluna in colunas]
+        niveis = [set(categorias_como_texto(features[coluna]).dropna()) for coluna in colunas]
         explicita = estrategia == "Missing"
         imputador = SimpleImputer(strategy="constant", fill_value="Missing") if explicita else SimpleImputer(
             strategy="most_frequent", keep_empty_features=True,
