@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.benchmark import resumir_base, validar_saida
+from tools.benchmark import opcoes_da_condicao, resumir_base, validar_saida
 
 
 class BenchmarkTest(unittest.TestCase):
@@ -44,3 +44,10 @@ class BenchmarkTest(unittest.TestCase):
             relatorio.write_text(json.dumps(dados), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "NPS finito"):
                 validar_saida(relatorio)
+
+
+class CondicaoBenchmarkTest(unittest.TestCase):
+    def test_repassa_corte_e_ablacao_ao_main(self):
+        self.assertEqual(opcoes_da_condicao(), ())
+        self.assertEqual(opcoes_da_condicao(0.9, True),
+                         ("--limiar-estabilidade-modelo", "0.9", "--sem-replanejamento"))

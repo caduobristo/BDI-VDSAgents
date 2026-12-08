@@ -64,13 +64,24 @@ def validar_saida(arquivo):
     return nps
 
 
-def executar_tentativa(base, parametros, pasta, timeout, semente=42, *, usar_metadados=False):
+def opcoes_da_condicao(limiar_estabilidade_modelo=None, sem_replanejamento=False):
+    """Opções do main.py que definem a condição experimental do benchmark."""
+    opcoes = []
+    if limiar_estabilidade_modelo is not None:
+        opcoes.extend(("--limiar-estabilidade-modelo", str(limiar_estabilidade_modelo)))
+    if sem_replanejamento:
+        opcoes.append("--sem-replanejamento")
+    return tuple(opcoes)
+
+
+def executar_tentativa(base, parametros, pasta, timeout, semente=42, *, usar_metadados=False, condicao=()):
     pasta.mkdir(parents=True)
     comando = [sys.executable, "-X", "utf8", "-u", "main.py"]
     if parametros:
         comando.extend(("--dataset", f"data/{base}/train.csv", *parametros))
     comando.extend(("--avaliacao-externa", "--saida-externa", str(pasta), "--semente", str(semente)))
     comando.append("--metadados" if usar_metadados else "--sem-metadados")
+    comando.extend(condicao)
     log = pasta / "terminal.log"
     inicio = perf_counter()
     codigo, motivo = None, None
@@ -103,13 +114,17 @@ def executar_tentativa(base, parametros, pasta, timeout, semente=42, *, usar_met
     }
 
 
-def executar_benchmark(destino, max_tentativas, timeout, *, usar_metadados=False):
+def executar_benchmark(destino, max_tentativas, timeout, *, usar_metadados=False,
+                       limiar_estabilidade_modelo=None, sem_replanejamento=False):
+    condicao = opcoes_da_condicao(limiar_estabilidade_modelo, sem_replanejamento)
     destino.mkdir(parents=True, exist_ok=True)
     pasta = Path(mkdtemp(prefix="benchmark-9-", dir=destino.resolve()))
     arquivo = pasta / "resumo.json"
     resumo = {
         "meta_validas_por_base": META_VALIDAS, "max_tentativas_por_base": max_tentativas,
-        "timeout_segundos": timeout, "usar_metadados": usar_metadados, "bases": {},
+        "timeout_segundos": timeout, "usar_metadados": usar_metadados,
+        "limiar_estabilidade_modelo": limiar_estabilidade_modelo, "replanejamento": not sem_replanejamento,
+        "bases": {},
     }
     print(f"Relatório do benchmark: {arquivo}", flush=True)
     for base, parametros in BASES.items():
@@ -117,7 +132,8 @@ def executar_benchmark(destino, max_tentativas, timeout, *, usar_metadados=False
         for numero in range(1, max_tentativas + 1):
             # Cada tentativa usa outra semente; a primeira repete o padrão 42.
             tentativa = executar_tentativa(base, parametros, pasta / base / f"{numero:02d}", timeout,
-                                           semente=41 + numero, usar_metadados=usar_metadados)
+                                           semente=41 + numero, usar_metadados=usar_metadados,
+                                           condicao=condicao)
             tentativas.append(tentativa)
             resultado = resumir_base(tentativas)
             resumo["bases"][base] = resultado
@@ -151,9 +167,17 @@ if __name__ == "__main__":
     grupo_metadados.add_argument("--sem-metadados", dest="usar_metadados", action="store_false",
                                  help="Executa sem os JSONs de metadados (padrão).")
     parser.set_defaults(usar_metadados=False)
+    parser.add_argument("--limiar-estabilidade-modelo", type=float,
+                        help="Corte de estabilidade por modelo repassado ao main.py. Padrão: o do main.py.")
+    parser.add_argument("--sem-replanejamento", action="store_true",
+                        help="Condição de ablação: encerra quando o plano inicial de preparo ou modelagem é reprovado.")
     args = parser.parse_args()
+    if args.limiar_estabilidade_modelo is not None and not 0 <= args.limiar_estabilidade_modelo <= 1:
+        parser.error("--limiar-estabilidade-modelo deve estar entre 0 e 1.")
     if args.max_tentativas < META_VALIDAS:
         parser.error(f"--max-tentativas deve ser pelo menos {META_VALIDAS}.")
     if not isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout deve ser positivo e finito.")
-    executar_benchmark(args.saida, args.max_tentativas, args.timeout, usar_metadados=args.usar_metadados)
+    executar_benchmark(args.saida, args.max_tentativas, args.timeout, usar_metadados=args.usar_metadados,
+                       limiar_estabilidade_modelo=args.limiar_estabilidade_modelo,
+                       sem_replanejamento=args.sem_replanejamento)
