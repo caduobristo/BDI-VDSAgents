@@ -71,6 +71,7 @@ candidatos_originais = ModelAgent.criar_candidatos
 def criar_candidatos_da_equipe(tarefa):
     candidatos = candidatos_originais(tarefa)
     candidatos["RandomForest"].set_params(max_depth=2)
+    del candidatos["HistGradientBoosting"]
     candidatos["FlorestaDaEquipe"] = RandomForestClassifier(n_estimators=73, max_depth=6, random_state=42)
     return candidatos
 
@@ -164,6 +165,7 @@ def auditar(self, dados, limiar_estabilidade, limite_tempo):
             candidato["perturbation_stability"] = 1.0
         dados["models"]["RandomForest"]["tempo_treino_segundos"] = limite_tempo + 1
         dados["models"]["LogisticRegression"]["perturbation_stability"] = 0.50
+        dados["models"]["HistGradientBoosting"]["perturbation_stability"] = 0.50
     return auditar_original(self, dados, limiar_estabilidade, limite_tempo)
 
 

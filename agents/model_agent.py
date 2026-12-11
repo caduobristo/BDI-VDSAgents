@@ -1,12 +1,40 @@
 """Agente BDI responsável pela construção, inferência e validação de modelos concorrentes."""
 from typing import Any, Optional
 from maspy import Agent, Belief, Goal, achieve, gain, pl, tell, Any as MaspyAny
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.ensemble import (HistGradientBoostingClassifier, HistGradientBoostingRegressor,
+                              RandomForestClassifier, RandomForestRegressor)
 from sklearn.feature_selection import SelectKBest, f_classif, f_regression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from tools.modeling import formatar_metricas
+
+
+class _PredicaoSequencial:
+    """Treina as árvores em paralelo e prevê em sequência.
+
+    Na predição paralela a ordem da soma entre árvores varia e muda as últimas casas
+    decimais, em sequência o resultado é reproduzível.
+    """
+
+    def _sequencial(self, metodo, X):
+        n_jobs, self.n_jobs = self.n_jobs, None
+        try:
+            return getattr(super(), metodo)(X)
+        finally:
+            self.n_jobs = n_jobs
+
+    def predict(self, X):
+        return self._sequencial("predict", X)
+
+
+class FlorestaClassificacao(_PredicaoSequencial, RandomForestClassifier):
+    def predict_proba(self, X):
+        return self._sequencial("predict_proba", X)
+
+
+class FlorestaRegressao(_PredicaoSequencial, RandomForestRegressor):
+    pass
 
 
 PLANO_COMPLETO = "todas_as_variaveis"
@@ -90,30 +118,32 @@ class ModelAgent(Agent):
 
     @staticmethod
     def criar_candidatos(tarefa):
+        """Catálogo com um modelo linear, uma floresta e um boosting."""
         if tarefa == "regressao":
-            floresta = RandomForestRegressor
+            floresta, boosting = FlorestaRegressao, HistGradientBoostingRegressor
             linear = Ridge()
         else:
-            floresta = RandomForestClassifier
+            floresta, boosting = FlorestaClassificacao, HistGradientBoostingClassifier
             linear = LogisticRegression(max_iter=1000, random_state=42)
         return {
-            "RandomForest": floresta(n_estimators=50, max_depth=6, random_state=42),
+            "RandomForest": floresta(n_estimators=200, min_samples_leaf=2, n_jobs=-1, random_state=42),
+            "HistGradientBoosting": boosting(random_state=42),
             type(linear).__name__: make_pipeline(StandardScaler(), linear),
         }
 
     @staticmethod
     def criar_candidatos_regularizados(tarefa):
-        """
-        mudas os hiperparâmetros para reduzir a complexidade do modelo, aumentando a regularização.
-        """
+        """Mesmo catálogo com menor variância: folhas maiores, árvores menores e mais penalidade."""
         if tarefa == "regressao":
-            floresta = RandomForestRegressor
+            floresta, boosting = FlorestaRegressao, HistGradientBoostingRegressor
             linear = Ridge(alpha=10.0)
         else:
-            floresta = RandomForestClassifier
+            floresta, boosting = FlorestaClassificacao, HistGradientBoostingClassifier
             linear = LogisticRegression(C=0.1, max_iter=1000, random_state=42)
         return {
-            "RandomForest": floresta(n_estimators=100, max_depth=6, min_samples_leaf=20, random_state=42),
+            "RandomForest": floresta(n_estimators=200, min_samples_leaf=20, n_jobs=-1, random_state=42),
+            "HistGradientBoosting": boosting(max_leaf_nodes=15, min_samples_leaf=50, l2_regularization=1.0,
+                                             random_state=42),
             type(linear).__name__: make_pipeline(StandardScaler(), linear),
         }
 
